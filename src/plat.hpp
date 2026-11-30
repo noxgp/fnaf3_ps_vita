@@ -19,6 +19,9 @@ void setFonts(const std::map<int, struct FontDef>* fonts);
 bool alphaAt(int handle, int px, int py);   // pixel opacity test (local image coords)
 void screenshot(const char* path);
 void setPerspective(bool on, float amount);
+void setLetterbox(bool on);                                  // Display Mode: 4:3 with borders instead of stretched
+void touchToGame(float nx, float ny, float& x, float& y);    // normalized touch -> frame coords
+void screenToGame(float px, float py, float& x, float& y);   // window pixels -> frame coords
 void flushCache();
 void preload(const std::vector<int>& imgs);
 void prefetchAsync(const std::vector<int>& imgs);

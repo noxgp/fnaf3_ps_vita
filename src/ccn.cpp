@@ -377,6 +377,20 @@ bool App::load(const std::string& path) {
             case 0x2245: hdr2Options = c.s32(); c.skip(10); c.s16(); c.s16(); hdr2Options2 = c.s16(); break;
             case 0x222B: { int n = csz / 2; for (int i = 0; i < n; i++) frameHandleToIndex.push_back(c.s16()); break; }
             case 0x2229: loadOIList(this, start); break;
+            case 0x2238: {   // embedded binary files: count, then (u16 name length, UTF-16 name, u32 size, data)
+                int n = c.s32();
+                for (int i = 0; i < n && c.p < next; i++) {
+                    int L = c.u16(); std::string nm;
+                    for (int k = 0; k < L; k++) { uint16_t ch = c.u16(); nm += (char)(ch < 128 ? ch : '_'); }
+                    uint32_t bs = (uint32_t)c.s32();
+                    if (c.p + bs > next) break;
+                    size_t sl = nm.find_last_of("\\/"); if (sl != std::string::npos) nm = nm.substr(sl + 1);
+                    for (char& ch : nm) ch = (char)tolower((unsigned char)ch);
+                    binFiles[nm].assign(file.begin() + c.p, file.begin() + c.p + bs);
+                    c.p += bs;
+                }
+                break;
+            }
             case 0x2232: {
                 int n = c.s16(); std::vector<int> v(n);
                 for (int i = 0; i < n; i++) v[i] = c.s32();

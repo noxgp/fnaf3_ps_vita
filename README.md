@@ -9,7 +9,9 @@ It is not an emulator or a transpiler. It is a Clickteam Fusion runtime written 
 ## Features
 
 - Full game: all nights, minigames, cutscenes, endings, Extras and Options
-- Runs at 60 fps, stretched to the full Vita screen
+- Runs at 60 fps: stretched to the full Vita screen, or original 4:3 with borders (Options → Display Mode)
+- Subtitles in all 11 languages, including Japanese, Korean and Chinese
+- All Options work: display mode, perspective effect, controller size, subtitles, plus button mapping
 - Touch controls and physical buttons
 - Saves to `ux0:data/fnaf3/`
 
@@ -17,11 +19,13 @@ It is not an emulator or a transpiler. It is a Clickteam Fusion runtime written 
 
 | Where | Button | Action |
 |---|---|---|
-| Office | ← / → | Look left / right |
+| Menus & Options | arrows | Move the selection square |
+| Menus & Options | ✕ / ○ | Press / back (Exit) |
+| Office | ← / → or L / R | Look left / right |
 | Office | ○ | Open / close the camera monitor |
 | Office | ✕ | Open / close the system restart panel |
 | Office | □ | Mute the phone call |
-| Cameras | arrows | Switch cameras |
+| Cameras | arrows / left stick | Move to the nearest camera on the map in that direction |
 | Cameras | ✕ | Play Audio (on the vent map: seal the selected vent) |
 | Cameras | △ | Switch between camera map and vent map |
 | Cameras | ○ | Close the monitor |
@@ -30,22 +34,24 @@ It is not an emulator or a transpiler. It is a Clickteam Fusion runtime written 
 | System restart | ○ | Close the panel |
 | Minigames | arrows / left stick | Move |
 | Minigames | ✕ / ○ | Action |
-| Anywhere | R1 + right stick | Move a cursor, R1 taps where it points |
+| Outside the office | right stick + R | Move a cursor, R taps where it points |
 | Anywhere | Start | Back / Esc |
 
 Everything else works with the touch screen, like on Android.
 
+These are the **Classic** controls. To change them, go to **Options → Button Mapping** (tap it or press △). Switch the preset to **Custom**, select an action, press ✕, then press the new button (START clears it). △ resets to Classic. The mapping is saved to `ux0:data/fnaf3/controls.cfg`.
+
 ## Installation
 
-You need a Vita with HENkaku/Ensō and VitaShell. You also need a PC with Python 3.8+ and ffmpeg.
+You need a Vita with HENkaku/Ensō and VitaShell. You also need a PC with Python 3.8+.
 
 1. **Get the APK.** Use the FNaF 3 Android APK version 2.0.4 from your own purchase.
 2. **Build the game data on your PC.**
    ```
-   pip install numpy pillow
+   pip install numpy pillow soundfile
    python tools/build_data.py fnaf3.apk
    ```
-   This creates `fnaf3_data/game/` and takes a minute or two. `ffmpeg` must be on your PATH.
+   This creates `fnaf3_data/game/` and takes a minute or two. The Releases page also has a ready-made converter (`FNaF3_Vita_DataTool`): put the APK next to it and run `convert.bat` (Windows) or `convert.sh`.
 3. **Copy the data to the Vita.** Copy the `game` folder to `ux0:data/fnaf3/`, so you end up with `ux0:data/fnaf3/game/game.ccn`.
 4. **Install the VPK.** Install `FNaF3_Vita.vpk` from the [Releases](../../releases) page with VitaShell.
 
@@ -59,7 +65,7 @@ This also writes `fnaf3_data/FNaF3_Vita_full.vpk` with the data inside. Keep it 
 
 ## Known limitations
 
-- **No vibration**, because the Vita has no rumble motor.
+- **Vibration only works on PS TV** with a DualShock controller. The handheld Vita has no rumble motor.
 - **Fonts are substituted.** The game's own fonts aren't in the APK, so text uses DejaVu Sans.
 - **Touch on the panorama is not warped.** The office/camera perspective effect is drawn, but touch positions are not run through it, so taps near the screen edges can land slightly off.
 - **Extras, Options and later nights have had less testing** than Nights 1–2.
@@ -98,6 +104,7 @@ The Linux build also runs headless for automated tests: `FNAF_HEADLESS=1 FNAF_SC
 | SDL2 | Rendering, input, audio output | zlib |
 | stb_truetype, stb_vorbis, stb_image_write | Fonts, OGG audio, screenshots | Public domain / MIT |
 | DejaVu Sans | Font | Free license, see `third/dejavu/LICENSE` |
+| Noto Sans CJK (subset) | Japanese, Korean and Chinese subtitles | SIL OFL 1.1, see `third/noto/LICENSE` |
 
 ## Credits
 

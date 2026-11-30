@@ -1,7 +1,7 @@
 # PS Vita build:  make -f Makefile.vita   (needs VITASDK + SDL2 for Vita with patches/sdl2-vita-rgba4444.patch)
 # Base VPK = engine + fonts only. Personal all-in-one VPK:  make -f Makefile.vita DATA=fnaf3_data/game  (never share that one)
 TITLE_ID = FNAF30003
-TITLE    = FNaF 3
+TITLE    = Five Nights at Freddy's 3
 DATA    ?=
 PREFIX   = arm-vita-eabi
 CC       = $(PREFIX)-gcc
@@ -12,8 +12,8 @@ CXXFLAGS = $(FLAGS) -std=gnu++17 -Wno-narrowing -fno-strict-aliasing
 LIBS = -lSDL2 -lSceGxm_stub -lSceDisplay_stub -lSceCtrl_stub -lSceAudio_stub -lSceAudioIn_stub -lSceSysmodule_stub \
        -lSceCommonDialog_stub -lSceAppMgr_stub -lSceTouch_stub -lSceHid_stub -lSceMotion_stub -lScePower_stub \
        -lSceAppUtil_stub -lSceIme_stub -lSceKernelDmacMgr_stub -lSceVshBridge_stub -lpthread -lm -lc
-FONTS = $(wildcard vpk/data/fonts/*.ttf)
-GAME  = $(if $(DATA),$(shell cd $(DATA) && find . -type f | sed 's|^\./||'))
+FONTS = $(wildcard vpk/data/fonts/*.ttf vpk/data/fonts/*.otf)
+GAME  = $(if $(DATA),$(shell cd $(DATA) && find . -type f -not -path './fonts/*' | sed 's|^\./||'))
 
 all: build/fnaf3.vpk
 

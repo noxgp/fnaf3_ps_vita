@@ -126,7 +126,17 @@ Obj* Run::createObject(short oi, int x, int y, int layer, short hfii) {
                 o->hasAnim = true;
                 o->rcAnim = 0; o->rcSpeed = 0;
                 if (!d->moves.empty()) {
-                    o->mv = &d->moves[0]; o->mvType = o->mv->type; o->rcDir = o->mv->dirAtStart;
+                    o->mv = &d->moves[0]; o->mvType = o->mv->type;
+                    {   // direction at start is a mask of allowed directions: pick one at random
+                        unsigned m = (unsigned)o->mv->dirAtStart; std::vector<int> ds;
+                        for (int k = 0; k < 32; k++) if ((m >> k) & 1) ds.push_back(k);
+                        o->rcDir = ds.empty() ? 0 : ds[random((int)ds.size())];
+                    }
+                    if (o->mv->type == 4) {   // bouncing ball
+                        o->ballSpeed = o->mv->mbSpeed << 8; o->rcSpeed = o->mv->mbSpeed;
+                        o->mvStopped = !o->mv->moveAtStart;
+                        if (o->mvStopped) { o->ballStop = o->rcSpeed | 0x8000; o->rcSpeed = 0; o->ballSpeed = 0; }
+                    }
                     if (o->mv->type == 5 && !o->mv->steps.empty()) {
                         o->mtXS = x; o->mtYS = y; o->mvStopped = false;
                         pathGo(o, 0);
@@ -362,9 +372,21 @@ void Run::startFrame(int index) {
             if (ii) { b.w = ii->w; b.h = ii->h; }
         }
         if (d->type == 0 && d->fill == 0 && b.img < 0) continue;
+        if (getenv("FNAF_BKDLOG")) LOG("bkd %s type=%d obst=%d pos=%d,%d size=%dx%d L%d img=%d\n", d->name.c_str(), d->type, d->obstacle, b.x, b.y, b.w, b.h, b.layer, b.img);
         backdrops.push_back(b);
     }
     nextFrame = -1;
+    if (const char* cs = getenv("FNAF_CSET")) setCounters(cs);   // test helper: FNAF_CSET=name=value,... sets counters at frame start
+}
+void Run::setCounters(const std::string& all) {
+    {
+        std::string a; size_t p0 = 0;
+        while (p0 <= all.size()) {
+            size_t c = all.find(',', p0); a = all.substr(p0, c == std::string::npos ? std::string::npos : c - p0); p0 = c == std::string::npos ? all.size() + 1 : c + 1;
+            size_t eq = a.find('=');
+            if (eq != std::string::npos) for (Obj* o : objects) if (o->type == 7 && o->def->name == a.substr(0, eq)) o->cval = Value(atoi(a.c_str() + eq + 1));
+        }
+    }
 }
 
 static void addOiImages(App* app, short oi, std::set<int>& imgs) {
@@ -639,8 +661,8 @@ Value Run::evalToken() {
                 case 14: return Value(o ? o->raAnimOn : 0);
                 case 16: { if (!o) return Value(0); Value* p = objValue(o, t.num); return p ? *p : Value(0); }
                 case 19: { if (!o) return Value(""); std::string* s = objString(o, t.num); return Value(s ? *s : std::string("")); }
-                case 20: return Value(std::string("Arial"));
-                case 21: return Value(o ? 12 : 0);
+                case 20: { if (o) { auto it = app->fonts.find(o->textFont); if (it != app->fonts.end()) return Value(it->second.face); } return Value(std::string("Arial")); }
+                case 21: { if (!o) return Value(0); auto it = app->fonts.find(o->textFont); return Value(it != app->fonts.end() ? it->second.height : 12); }
                 case 27: return Value(o ? o->blend : 0);
                 case 30: { Value i = nextParam(); if (!o) return Value(0); Value* p = objValue(o, i.getInt()); return p ? *p : Value(0); }
                 case 31: { Value i = nextParam(); if (!o) return Value(""); std::string* s = objString(o, i.getInt()); return Value(s ? *s : std::string("")); }
@@ -881,9 +903,32 @@ void Run::pathGo(Obj* o, int i) {
 void Run::pathStop(Obj* o) { if (!o->mtStopSpeed) o->mtStopSpeed = o->mtSpeed | 32768; o->mtSpeed = 0; }
 void Run::pathStart(Obj* o) { if (o->mtStopSpeed & 32768) { o->mtSpeed = o->mtStopSpeed & 32767; o->mtPause = 0; o->mtStopSpeed = 0; } }
 
+static const int kCos32[32] = {256, 251, 236, 212, 181, 142, 97, 49, 0, -49, -97, -142, -181, -212, -236, -251, -256, -251, -236, -212, -181, -142, -97, -49, 0, 49, 97, 142, 181, 212, 236, 251};
+static const int kSin32[32] = {0, -49, -97, -142, -181, -212, -236, -251, -256, -251, -236, -212, -181, -142, -97, -49, 0, 49, 97, 142, 181, 212, 236, 251, 256, 251, 236, 212, 181, 142, 97, 49};
+static int accelerator(int v) {
+    static const int acc[] = {2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 144, 160, 176, 192, 208, 224, 240, 256, 272, 288, 320, 336, 352, 368, 384, 400, 416, 432, 448, 480, 512, 544, 560, 592, 624, 640, 672, 688, 720, 736, 768, 784, 816, 848, 864, 896, 928, 944, 976, 992, 1024, 1120, 1216, 1312, 1440, 1536, 1632, 1728, 1824, 1952, 2048, 2240, 2432, 2688, 2880, 3072, 3264, 3456, 3712, 3904, 4096, 6544, 4914, 5216, 5732, 6144, 6553, 6962, 7366, 7780, 8192, 9836, 11672, 13316, 14960, 16604, 18248, 19892, 21504, 25600, 30720};
+    if (v < 0) return 0;
+    return v <= 100 && v < (int)(sizeof acc / sizeof acc[0]) ? acc[v] : v << 8;
+}
+// bouncing-ball movement (Fusion CMoveBall), without obstacle bounces (the game never bounces)
+void Run::moveBall(Obj* o) {
+    double coef = timerDelta / (1000.0 / 60.0);
+    int dec = o->mv->mbDecelerate ? accelerator(o->mv->mbDecelerate) : 0;
+    if (dec && o->ballSpeed > 0) {
+        o->ballSpeed = std::max(0, o->ballSpeed - (int)(dec * coef));
+        o->rcSpeed = o->ballSpeed >> 8;
+    }
+    if (o->rcSpeed <= 0) return;
+    int d = o->rcDir & 31;
+    double dist = o->rcSpeed * coef / 8.0;   // pixels this frame (speed 8 = 1 px per 1/60 s)
+    o->ballFX += kCos32[d] * dist / 256.0; o->ballFY += kSin32[d] * dist / 256.0;
+    int ix = (int)o->ballFX, iy = (int)o->ballFY;
+    o->x += ix; o->y += iy; o->ballFX -= ix; o->ballFY -= iy;
+}
 void Run::moveObjects() {
     for (size_t k = 0; k < objects.size(); k++) {
         Obj* o = objects[k];
+        if (!o->dead && o->mv && o->mv->type == 4) { moveBall(o); continue; }
         if (o->dead || !o->mv || o->mv->type != 5 || o->mv->steps.empty()) continue;
         if (o->mtSpeed == 0) {
             if (o->mtPause == 0) { o->rcSpeed = 0; continue; }

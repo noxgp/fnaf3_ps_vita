@@ -1,6 +1,9 @@
 // FNaF3 Vita port - extensions used by the game
 #include "run.hpp"
 #include <ctime>
+#include <map>
+#include <cmath>
+#include <cstring>
 
 namespace gfx { void measureSized(int size, bool bold, const std::string& s, int maxW, int& w, int& h); }
 
@@ -31,11 +34,23 @@ struct IniData {
     void load() {
         groups.clear();
         if (file.empty()) return;
+        std::vector<std::string> rows;
         FILE* f = fopen(save_path(file.c_str()).c_str(), "rb");
-        if (!f) return;
-        char line[4096]; std::string cur;
-        while (fgets(line, sizeof line, f)) {
-            std::string s = line;
+        if (f) {
+            char line[4096];
+            while (fgets(line, sizeof line, f)) rows.push_back(line);
+            fclose(f);
+        } else {   // not saved by the player: maybe a file embedded in the game (subtitles_*.txt)
+            std::string b = lower(file); size_t sl = b.find_last_of("\\/"); if (sl != std::string::npos) b = b.substr(sl + 1);
+            auto it = gApp->binFiles.find(b);
+            if (it == gApp->binFiles.end()) { LOG("ini: no file %s\n", file.c_str()); return; }
+            LOG("ini: embedded %s (%d bytes)\n", b.c_str(), (int)it->second.size());
+            std::string all(it->second.begin(), it->second.end()), cur;
+            for (char ch : all) { cur += ch; if (ch == '\n') { rows.push_back(cur); cur.clear(); } }
+            if (!cur.empty()) rows.push_back(cur);
+        }
+        std::string cur;
+        for (std::string s : rows) {
             while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
             if (s.empty()) continue;
             if (s[0] == '[') { size_t e = s.find(']'); cur = s.substr(1, e == std::string::npos ? std::string::npos : e - 1); group(cur, true); continue; }
@@ -43,7 +58,6 @@ struct IniData {
             if (eq == std::string::npos) continue;
             *item(cur, s.substr(0, eq), true) = s.substr(eq + 1);
         }
-        fclose(f);
     }
     void save() {
         if (!dirty || file.empty()) return;
@@ -350,10 +364,18 @@ struct ExtLayer : ExtBase {
 
 // ------------------------------------------------------------ AndroidPlus / Android / misc
 struct ExtAndroidPlus : ExtBase {
+    void action(Run* rh, int num, Evt& e) override {
+        if (num == 1) { int m = paramInt(rh, e, 0); gfx::setLetterbox(m == 2 || m == 3); }   // set view mode: 5 stretch, 2 keep aspect
+    }
     Value expression(Run* rh, int num) override {
         switch (num) {
-            case 4: case 37: return Value(rh->displayW);
-            case 5: case 38: return Value(rh->displayH);
+            // the Vita's screen: 5 inch, 960x544 at ~220 dpi
+            case 3: return Value(5.0);
+            case 4: return Value(960.0 / 220.0);      // physical width in inches (sizes the touch joystick)
+            case 5: return Value(544.0 / 220.0);
+            case 6: case 7: case 8: return Value(220.0);
+            case 37: return Value(rh->displayW);      // view size in pixels
+            case 38: return Value(rh->displayH);
         }
         return Value(0);
     }
@@ -361,17 +383,65 @@ struct ExtAndroidPlus : ExtBase {
 };
 struct ExtAndroid : ExtBase {
     void action(Run* rh, int num, Evt& e) override {
-        if (num == 6) plat::vibrate(paramInt(rh, e, 0));
+        if (num == 12) plat::vibrate(paramInt(rh, e, 0));
     }
 };
 struct ExtPerspective : ExtBase {
-    int zoom = 150;
+    int zoom = 150, effect = 0, dir = 0, pw = 0, ph = 0;
+    // position-transform slots (AddCoordinates / ApplyTo): place objects drawn above the warp so they follow it
+    struct Slot { int x, y, l, t, r, b; double sx, sy; };
+    std::map<int, Slot> slots;
     void create(Run* rh) override {
         auto& d = ho->def->extData;
+        short w = 0, h = 0;
+        if (d.size() >= 8) { memcpy(&w, d.data() + 4, 2); memcpy(&h, d.data() + 6, 2); }
+        if (d.size() >= 10) { effect = d[8]; dir = d[9] ? 1 : 0; }
         if (d.size() >= 16) { int z; memcpy(&z, d.data() + 12, 4); zoom = z; }
+        pw = w > 0 ? w : rh->app->w; ph = h > 0 ? h : rh->app->h;
+    }
+    void applyTo(Run* rh, Obj* o, const Slot& s, int mode) {
+        double scx = 1, scy = 1; int px = s.x, py = s.y;
+        bool on = ho->visible && ho->shown && (ho->layer >= (int)rh->layerVisible.size() || rh->layerVisible[ho->layer]);
+        if (on && effect == 0 && dir == 0) {
+            double W = pw, H = ph, Z = zoom, k = W / 3.1415;
+            // the warp object is scrolling-independent: it always covers the screen, so work from its frame position
+            bool indep = (ho->def->oeFlags & 2048) != 0;
+            double hx = ho->x + (indep ? rh->winX : 0), hy = ho->y + (indep ? rh->winY : 0);
+            auto f = [&](double xx) { return H / std::max(1.0, sin((float)((xx - hx - W / 2) / k + 1.57075)) * Z + H - Z); };
+            double a = f(s.l), b = f(s.r);
+            scy = mode == 0 ? std::min(a, b) : mode == 1 ? std::max(a, b) : mode == 2 ? (a + b) / 2 : 1.0;
+            py = (int)hy + (int)(f(s.x) * ((s.y - hy) - H / 2)) + (int)(H / 2);
+        }
+        o->x = px; o->y = py;
+        o->scaleX = (float)(scx * s.sx); o->scaleY = (float)(scy * s.sy);
     }
     void action(Run* rh, int num, Evt& e) override {
-        if (num == 0) zoom = paramInt(rh, e, 0);   // set zoom value
+        switch (num) {
+            case 0: zoom = paramInt(rh, e, 0); break;   // set zoom value
+            case 22: {   // add coordinates to slot
+                Slot s; int id = paramInt(rh, e, 0);
+                s.x = paramInt(rh, e, 1); s.y = paramInt(rh, e, 2); s.l = paramInt(rh, e, 3); s.t = paramInt(rh, e, 4);
+                s.r = paramInt(rh, e, 5); s.b = paramInt(rh, e, 6); s.sx = paramDbl(rh, e, 7); s.sy = paramDbl(rh, e, 8);
+                slots[id] = s; break;
+            }
+            case 23: slots.erase(paramInt(rh, e, 0)); break;
+            case 24: slots.clear(); break;
+            case 26: {   // apply slot transform to object (repeats for each selected instance)
+                if (e.p.size() < 3) break;
+                std::vector<OIL*> ls; rh->collectOils(e.p[1].oi, ls);
+                std::vector<Obj*> list;
+                for (OIL* l : ls) { auto& sl = rh->selected(l); list.insert(list.end(), sl.begin(), sl.end()); }
+                int saved = rh->actionLoopIdx;
+                for (size_t j = 0; j < list.size(); j++) {
+                    rh->actionLoopIdx = (int)j;
+                    int id = paramInt(rh, e, 0), mode = paramInt(rh, e, 2);
+                    auto it = slots.find(id);
+                    if (it != slots.end() && !list[j]->dead) applyTo(rh, list[j], it->second, mode);
+                }
+                rh->actionLoopIdx = saved;
+                break;
+            }
+        }
     }
     Value expression(Run* rh, int num) override { return Value(zoom); }
 };

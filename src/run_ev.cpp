@@ -225,7 +225,7 @@ bool Run::evalCond(Evt& c, bool first) {
             }
             return true;
         }
-        case -7: return filter(oi, neg, [&](Obj* o) { return !o->mv || (o->mv->type == 5 ? o->mtSpeed == 0 : o->mvStopped); });
+        case -7: return filter(oi, neg, [&](Obj* o) { return !o->mv || (o->mv->type == 5 ? o->mtSpeed == 0 : o->mv->type == 4 ? o->rcSpeed == 0 : o->mvStopped); });
         case -8: {  // facing direction mask
             int mask = c.p[0].hasExp ? (1 << (evalInt(c.p[0]) & 31)) : c.p[0].i1;
             return filter(oi, neg, [&](Obj* o) { return (mask >> (o->rcDir & 31)) & 1; });
@@ -419,9 +419,16 @@ void Run::execAction(Evt& a) {
         case 1: { int x, y, l, d; if (readPosition(this, a.p[0], x, y, l, d)) { o->x = x; o->y = y; } return; }
         case 2: o->x = evalInt(a.p[0]); return;
         case 3: o->y = evalInt(a.p[0]); return;
-        case 4: if (o->mv && o->mv->type == 5) pathStop(o); o->mvStopped = true; o->rcSpeed = 0; return;
-        case 5: if (o->mv && o->mv->type == 5) { o->mvStopped = false; pathStart(o); } return;
-        case 6: { int v = std::max(0, std::min(250, evalInt(a.p[0]))); o->mvSpeed = v; if (o->mv && o->mv->type == 5) { o->mtSpeed = v; o->rcSpeed = v; o->mvStopped = false; } return; }
+        case 4:
+            if (o->mv && o->mv->type == 4) { if (!o->ballStop) { o->ballStop = o->rcSpeed | 0x8000; o->rcSpeed = 0; o->ballSpeed = 0; } return; }
+            if (o->mv && o->mv->type == 5) pathStop(o); o->mvStopped = true; o->rcSpeed = 0; return;
+        case 5:
+            if (o->mv && o->mv->type == 4) { if (o->ballStop) { o->rcSpeed = o->ballStop & 0x7FFF; o->ballSpeed = o->rcSpeed << 8; o->ballStop = 0; } return; }
+            if (o->mv && o->mv->type == 5) { o->mvStopped = false; pathStart(o); } return;
+        case 6: {
+            int v = std::max(0, std::min(250, evalInt(a.p[0]))); o->mvSpeed = v;
+            if (o->mv && o->mv->type == 4) { o->rcSpeed = v; o->ballSpeed = v << 8; o->ballStop = 0; return; }
+            if (o->mv && o->mv->type == 5) { o->mtSpeed = v; o->rcSpeed = v; o->mvStopped = false; } return; }
         case 14: { int x, y, l, d; if (readPosition(this, a.p[0], x, y, l, d)) { double ang = atan2(-(double)(y - o->y), (double)(x - o->x)); int dd = (int)lround(ang * 16.0 / M_PI); o->rcDir = ((dd % 32) + 32) % 32; updateAnim(o, false); } return; }
         case 15: o->raAnimStopped = true; return;
         case 16: o->raAnimStopped = false; return;

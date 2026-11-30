@@ -183,6 +183,7 @@ struct App {
     std::vector<std::string> globalStringsInit;
     std::vector<SoundDef> sounds;
     std::map<int, FontDef> fonts;
+    std::map<std::string, std::vector<uint8_t>> binFiles;   // embedded files (lowercase base name)
     std::string name;
 
     bool load(const std::string& path);

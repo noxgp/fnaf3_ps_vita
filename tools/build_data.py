@@ -7,7 +7,7 @@ usage:
 Writes <out>/game/ with:
     game.ccn      the game's application.ccn without its image bank
     images.pak    all images, pre-scaled to the Vita screen, in GPU texture formats
-    snd/sNNNN.ogg all sounds as Ogg Vorbis (needs ffmpeg on PATH)
+    snd/sNNNN.ogg all sounds as Ogg Vorbis (WAV is encoded with soundfile, or ffmpeg if soundfile isn't installed)
 
 With --vpk, also writes <out>/FNaF3_Vita_full.vpk: the given VPK with the data inside
 (installed to app0:data/). Keep that file for yourself: it contains the game's files.
@@ -50,6 +50,20 @@ def kyso_images(d, oi_pos):
         for i in range(n):
             hs.add(struct.unpack_from('<h', ed, p + 2 * i)[0])
     return hs
+
+
+def to_ogg(src, dst):
+    """OGG files are copied as they are; WAV is encoded to Ogg Vorbis with soundfile (or ffmpeg if soundfile is missing)."""
+    if src.endswith('.ogg'):
+        with open(src, 'rb') as f, open(dst, 'wb') as g:
+            g.write(f.read())
+        return
+    try:
+        import soundfile as sf
+        data, rate = sf.read(src, always_2d=True)
+        sf.write(dst, data, rate, format='OGG', subtype='VORBIS')
+    except ImportError:
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-c:a', 'libvorbis', '-q:a', '4', dst], check=True)
 
 
 def align8(x):
@@ -161,7 +175,7 @@ def main():
             with open(src, 'wb') as f:
                 f.write(z.read(nm))
             dst = os.path.join(game, 'snd', base + '.ogg')
-            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-c:a', 'libvorbis', '-q:a', '4', dst], check=True)
+            to_ogg(src, dst)
     print('  %d sounds' % len(names))
 
     if args.vpk:
