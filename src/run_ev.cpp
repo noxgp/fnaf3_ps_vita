@@ -403,7 +403,12 @@ void Run::execAction(Evt& a) {
                 Obj* o = createObject(p.cdpOi, x, y, l, p.cdpHFII);
                 if (!o) return;
                 if (o->hasAnim && (p.posFlags & 8) == 0) { o->rcDir = d & 31; }
-                setSelection(p.cdpOi, {o});
+                // like Fusion's evt_AddCurrentObject: if this event already touched the object's list (conditions
+                // or an earlier action), the new instance is appended to the selection, otherwise it becomes the
+                // only selected one. (FNaF 3's minigames destroy all tables, then create several and set a value
+                // on all of them.)
+                if (o->oil && o->oil->selStamp == evtCount) o->oil->sel.push_back(o);
+                else setSelection(p.cdpOi, {o});
                 return;
             }
             default: break;

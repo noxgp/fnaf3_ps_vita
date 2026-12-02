@@ -11,7 +11,10 @@ It is not an emulator or a transpiler. It is a Clickteam Fusion runtime written 
 - Full game: all nights, minigames, cutscenes, endings, Extras and Options
 - Runs at 60 fps: stretched to the full Vita screen, or original 4:3 with borders (Options → Display Mode)
 - Subtitles in all 11 languages, including Japanese, Korean and Chinese
-- All Options work: display mode, perspective effect, controller size, subtitles, plus button mapping
+- All Options work: display mode, perspective effect, controller size, subtitles
+- **Extra Options** page (port-only settings): button mapping, camera arrows (map routes or number cycling), right-stick cursor, CRT filter for the minigames, menu sounds, title credit, loading icon
+- **Pause menu** (START during a night or a minigame)
+- **Every secret works on buttons**, so the good ending doesn't need the touch screen (see below)
 - Touch controls and physical buttons
 - Saves to `ux0:data/fnaf3/`
 
@@ -35,11 +38,27 @@ It is not an emulator or a transpiler. It is a Clickteam Fusion runtime written 
 | Minigames | arrows / left stick | Move |
 | Minigames | ✕ / ○ | Action |
 | Outside the office | right stick + R | Move a cursor, R taps where it points |
-| Anywhere | Start | Back / Esc |
+| Night or minigame | Start | Pause menu (Resume / Quit to menu) |
+| Menus | Start | Back / Esc |
 
 Everything else works with the touch screen, like on Android.
 
-These are the **Classic** controls. To change them, go to **Options → Button Mapping** (tap it or press △). Switch the preset to **Custom**, select an action, press ✕, then press the new button (START clears it). △ resets to Classic. The mapping is saved to `ux0:data/fnaf3/controls.cfg`.
+### Secrets (good ending) on buttons
+
+The hidden minigames use the same combos as the console versions (v1.3), with □ in the place of Y and L / R in the place of ZL / ZR. □ is the "Secrets" action, which can be remapped.
+
+| Secret | Where | Buttons |
+|---|---|---|
+| BB's Air Adventure | Cam 08 | □ |
+| Mangle's Quest | Night 2, Cam 07 | Hold □, then press the diagonals ↖ ↙ ↗ ↘ |
+| Chica's Party | Night 3, Cams 02 / 03 / 04 / 06 | Hold L + □ on each shadow cupcake |
+| Stage01 | Night 4, office | Hold an arrow (none = 5) + □ for the keypad 1–9: code 3 9 5 2 4 8 |
+| RWQFSFASXC | Night 5, office | Hold R (look right) + □ on the Shadow Bonnie plush |
+| Happiest Day | Cam 03 | Hold R + □ |
+
+While the phone call plays, □ in the office also mutes it.
+
+These are the **Classic** controls. To change them, go to **Options → Extra Options → Button Mapping** (△ on the Options screen opens Extra Options). Switch the preset to **Custom**, select an action, press ✕, then press the new button (START clears it). △ resets to Classic. The mapping and the other Extra Options are saved to `ux0:data/fnaf3/controls.cfg`.
 
 ## Installation
 

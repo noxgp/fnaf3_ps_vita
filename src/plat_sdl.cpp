@@ -250,7 +250,7 @@ static void loadingTick() {
     SDL_RenderSetScale(ren, 1, 1); SDL_RenderSetViewport(ren, nullptr);
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255); SDL_RenderClear(ren);
     applyView();
-    if (!icon.empty()) {
+    if (!icon.empty() && plat::optLoadIcon) {
         int h = icon[(now / 150) % icon.size()];
         if (texs.count(h) || info(h)) image(h, 972, 739, 1, 1, 0, 255, 0xFFFFFF, false);
     }
@@ -658,6 +658,7 @@ void shutdown() { if (dev) SDL_CloseAudioDevice(dev); }
 
 void play(int sound, int channel, int loops, int volume) {
     if (sound < 0 || sound >= (int)samples.size() || !samples[sound].ok) { LOG("missing sound %d\n", sound); return; }
+    if (getenv("FNAF_SNDLOG")) LOG("snd play %d ch %d\n", sound, channel);
     SDL_LockAudioDevice(dev);
     if (channel < 0 || channel >= 32) {
         channel = -1;
@@ -677,14 +678,15 @@ void play(int sound, int channel, int loops, int volume) {
     SDL_UnlockAudioDevice(dev);
 }
 void stopSound(int sound) { SDL_LockAudioDevice(dev); for (auto& c : ch) if (c.sound == sound) closeChan(c); SDL_UnlockAudioDevice(dev); }
-void stopChannel(int i) { if (i < 0 || i >= NCH) return; SDL_LockAudioDevice(dev); closeChan(ch[i]); SDL_UnlockAudioDevice(dev); }
-void stopAll() { SDL_LockAudioDevice(dev); for (auto& c : ch) closeChan(c); SDL_UnlockAudioDevice(dev); }
+void stopChannel(int i) { if (i < 0 || i >= NCH) return; if (getenv("FNAF_SNDLOG")) LOG("snd stop ch %d\n", i); SDL_LockAudioDevice(dev); closeChan(ch[i]); SDL_UnlockAudioDevice(dev); }
+void stopAll() { if (getenv("FNAF_SNDLOG")) LOG("snd stopAll\n"); SDL_LockAudioDevice(dev); for (auto& c : ch) closeChan(c); SDL_UnlockAudioDevice(dev); }
 void setChannelVolume(int i, int v) { if (i < 0 || i >= NCH) return; ch[i].vol = std::max(0, std::min(100, v)); }
 void setMainVolume(int v) { mainVol = std::max(0, std::min(100, v)); }
 bool channelPlaying(int i) { if (i < 0 || i >= NCH) return false; return ch[i].v != nullptr && !ch[i].paused; }
 bool channelPaused(int i) { if (i < 0 || i >= NCH) return false; return ch[i].v != nullptr && ch[i].paused; }
 void pauseChannel(int i, bool p) { if (i < 0 || i >= NCH) return; ch[i].paused = p; }
 void pauseAll(bool p) { for (auto& c : ch) c.paused = p; }
+void pauseDevice(bool p) { if (dev) SDL_PauseAudioDevice(dev, p ? 1 : 0); }   // pause menu: freeze every sound as it is
 int channelPos(int i) { if (i < 0 || i >= NCH || !ch[i].v) return 0; return (int)(ch[i].played * 1000 / std::max(1, ch[i].rate)); }
 int channelSound(int i) { if (i < 0 || i >= NCH) return -1; return ch[i].sound; }
 bool soundPlaying(int s) { for (auto& c : ch) if (c.sound == s && c.v) return true; return false; }
@@ -703,16 +705,20 @@ PadState pad_, prevPad;
 float curX = 512, curY = 384; bool cursorMode = false;
 
 // ---- button mapping (Options > Button Mapping). Physical buttons: 0 cross, 1 circle, 2 square, 3 triangle, 4 L, 5 R, 6 Select, -1 none
-enum { A_CAMS, A_PANEL, A_LOOKL, A_LOOKR, A_MUTE, A_PLAY, A_MAP, A_CAMCLOSE, A_CONFIRM, A_PCLOSE, A_FIRE1, A_FIRE2, A_CURSOR, A_COUNT };
-const int kClassic[A_COUNT] = {1, 0, 4, 5, 2, 0, 3, 1, 0, 1, 0, 1, 5};
+enum { A_CAMS, A_PANEL, A_LOOKL, A_LOOKR, A_MUTE, A_PLAY, A_MAP, A_CAMCLOSE, A_CONFIRM, A_PCLOSE, A_FIRE1, A_FIRE2, A_CURSOR, A_SECRET, A_COUNT };
+const int kClassic[A_COUNT] = {1, 0, 4, 5, 2, 0, 3, 1, 0, 1, 0, 1, 5, 2};
 bool cursorAllowed = true;        // the right-stick cursor is off in the office (everything there is on buttons)
 const char* kActName[A_COUNT] = {
     "Office: open cameras", "Office: system restart panel", "Office: look left", "Office: look right", "Mute call",
     "Cameras: Play Audio / seal vent", "Cameras: map toggle", "Cameras: close", "Panel: confirm", "Panel: close",
-    "Minigames: action 1", "Minigames: action 2", "Cursor tap (with right stick, not in office)"};
+    "Minigames: action 1", "Minigames: action 2", "Cursor tap (with right stick, not in office)",
+    "Secrets (hidden minigames)"};
 const char* kBtnName[7] = {"\u2715", "\u25CB", "\u25A1", "\u25B3", "L", "R", "SELECT"};
 int bindPreset = 0;               // 0 classic, 1 custom
 int bindCustom[A_COUNT];
+// Extra Options (things the Android release doesn't have): camera arrows follow the map (1) or cycle (0),
+// right-stick cursor, menu blips, title-screen credit, loading icon
+int optCamMap = 1, optStick = 1, optMenuSnd = 1, optCredit = 1, optLoadIcon = 1, optCRT = 0;
 static bool physBtn(const PadState& p, int b) {
     switch (b) { case 0: return p.cross; case 1: return p.circle; case 2: return p.square; case 3: return p.triangle;
                  case 4: return p.l1; case 5: return p.r1; case 6: return p.select; default: return false; }
@@ -726,13 +732,17 @@ void loadBindings() {
     FILE* f = fopen(bindFile().c_str(), "r"); if (!f) return;
     int p = 0; if (fscanf(f, "preset %d", &p) == 1) bindPreset = p ? 1 : 0;
     for (int i = 0; i < A_COUNT; i++) { int b; if (fscanf(f, " %d", &b) != 1) break; bindCustom[i] = (b >= -1 && b < 7) ? b : kClassic[i]; }
+    int e[6];
+    int n = fscanf(f, " extra %d %d %d %d %d %d", &e[0], &e[1], &e[2], &e[3], &e[4], &e[5]);
+    if (n >= 5) { optCamMap = !!e[0]; optStick = !!e[1]; optMenuSnd = !!e[2]; optCredit = !!e[3]; optLoadIcon = !!e[4]; }
+    if (n >= 6) optCRT = !!e[5];
     fclose(f);
 }
 void saveBindings() {
     FILE* f = fopen(bindFile().c_str(), "w"); if (!f) return;
     fprintf(f, "preset %d\n", bindPreset);
     for (int i = 0; i < A_COUNT; i++) fprintf(f, "%d ", bindCustom[i]);
-    fprintf(f, "\n"); fclose(f);
+    fprintf(f, "\nextra %d %d %d %d %d %d\n", optCamMap, optStick, optMenuSnd, optCredit, optLoadIcon, optCRT); fclose(f);
 }
 static int AW = 1024, AH = 768;
 const std::vector<Touch>& touches() { return tch; }
@@ -893,7 +903,7 @@ namespace snd { void initSilent(); void advance(int ms); }
 namespace plat { extern int scriptGoto; extern std::string scriptCset; void loadScript(const char*); bool scriptStep(int64_t, bool&, std::string&); bool cursorVisible(); int cursorX(); int cursorY(); }
 
 // ------------------------------------------------------------ button shortcuts
-static struct { int state = 0, timer = 0, dir = 0; float tx = 0, ty = 0; } macro;
+static struct { int state = 0, timer = 0, dir = 0, taps = 1; float tx = 0, ty = 0; } macro;
 static int panelSel = 0;
 static Obj* findObj(Run* rh, const char* name, bool needVisible);
 static Obj* panelCursorObj = nullptr;
@@ -903,6 +913,17 @@ static void panelCursorAfterStep(Run* rh) {
     static const char* items[5] = {"audio text", "camera text", "ventilation text", "reboot all text", "exit text"};
     Obj* ex = findObj(rh, "exit text", true);
     if (!ex) return;
+    // the reboot progress square right of an item: center it on that item's text
+    for (Obj* pb : rh->objects) {
+        if (pb->dead || pb->def->name != "progress bar") continue;
+        for (int k = 0; k < 4; k++) {
+            Obj* t = findObj(rh, items[k], true);
+            if (!t || abs(t->y - pb->y) > 24) continue;
+            int a, b, c, d, e, f, g, h; rh->bbox(t, a, b, c, d); rh->bbox(pb, e, f, g, h);
+            pb->y += (b + d) / 2 - (f + h) / 2;
+            break;
+        }
+    }
     Obj* it = findObj(rh, items[panelSel], true);
     Obj* cur = findObj(rh, "cursor", false);
     if (cur && it) {
@@ -944,11 +965,39 @@ static int nearestCam(Run* rh, const std::vector<Obj*>& cams, int cur, int dx, i
     return best;
 }
 
+// ---- secrets on buttons (good ending without touch). Same combos as the console versions (v1.3), with the
+// Vita's square in the place of the Switch's Y and L / R in the place of ZL / ZR:
+//   office, night 4: hold an arrow (or none = 5) + secret -> keypad 1-9 on the wall (code 395248)
+//   office, night 5: hold R + secret -> Shadow Bonnie plush on the desk
+//   cam 8: secret -> BB poster;  cam 3: hold R + secret -> Marionette poster
+//   night 3: hold L + secret -> the shadow cupcake on the current camera (cams 2, 3, 4, 6)
+//   night 2, cam 7: hold secret + diagonal -> arcade buttons (up-left, down-left, up-right, down-right)
+static int counterOf(Run* rh, const char* name) { Obj* o = findObj(rh, name, false); return o ? o->cval.getInt() : 0; }
+static void objFrameCenter(Run* rh, Obj* o, float& x, float& y) { int a, b, c, d; rh->bbox(o, a, b, c, d); x = (a + c) / 2.f; y = (b + d) / 2.f; }
+// tap an object by its position in the frame; if it is off screen, scroll there first (office only)
+static bool secretTap(Run* rh, Obj* o, int taps) {
+    using namespace plat;
+    if (!o) return false;
+    float fx, fy; objFrameCenter(rh, o, fx, fy);
+    float sx = fx - rh->winX, sy = fy - rh->winY;
+    if (sx >= 8 && sx < rh->app->w - 8) {
+        tapAt(-12, sx, sy);
+        if (taps > 1) { pendTap = 5; pendX = sx; pendY = sy; }
+        return true;
+    }
+    int maxX = rh->fr->w - rh->app->w;
+    macro.state = 1; macro.timer = 0; macro.taps = taps;
+    macro.dir = sx < 0 ? -1 : 1;
+    macro.tx = fx - (macro.dir > 0 ? maxX : 0); macro.ty = sy;
+    return true;
+}
+static Obj* findByName(Run* rh, const std::string& n, bool vis) { return findObj(rh, n.c_str(), vis); }
+
 static void controlButtons(Run* rh) {
     using namespace plat;
     auto pressed = [&](bool PadState::*b) { return pad_.*b && !(prevPad.*b); };
     auto act = [&](int a) { return actPressed(a); };
-    if (rh->loopCount <= 2) panelCursorObj = nullptr;
+    if (rh->loopCount <= 2) { panelCursorObj = nullptr; pendTap = 0; macro.state = 0; }
     if (pendTap > 0 && --pendTap == 0) tapAt(-16, pendX, pendY);
     // ---- minigames: virtual joystick on D-pad / left stick, X/O = fire buttons
     Obj* dpad = findObj(rh, "vjoy_dpad.Active", false);
@@ -966,13 +1015,21 @@ static void controlButtons(Run* rh) {
     bool office = rh->frameIndex == 3;
     if (!office) { holdAt(-11, 0, 0, false); holdAt(-10, 0, 0, false); macro.state = 0; return; }
     // macro: scroll fully to one side, then tap a spot
+    if (macro.state) holdAt(-11, 0, 0, false);
     if (macro.state == 1) {
         bool done = macro.dir > 0 ? rh->winX >= rh->fr->w - rh->app->w : rh->winX <= 0;
         holdAt(-10, macro.dir > 0 ? 1010.f : 14.f, 384.f, !done);
         if (done || ++macro.timer > 150) { holdAt(-10, 0, 0, false); macro.state = 2; macro.timer = 0; }
         return;
     }
-    if (macro.state == 2) { if (++macro.timer >= 3) { tapAt(-12, macro.tx, macro.ty); macro.state = 0; } return; }
+    if (macro.state == 2) {
+        if (++macro.timer >= 3) {
+            tapAt(-12, macro.tx, macro.ty);
+            if (macro.taps > 1) { pendTap = 5; pendX = macro.tx; pendY = macro.ty; }   // double tap (secret spots)
+            macro.state = 0; macro.taps = 1;
+        }
+        return;
+    }
     int maxX = rh->fr->w - rh->app->w;
     // state detection
     static const char* panelItems[5] = {"audio text", "camera text", "ventilation text", "reboot all text", "exit text"};
@@ -1001,7 +1058,26 @@ static void controlButtons(Run* rh) {
         std::sort(cams.begin(), cams.end(), [](Obj* a, Obj* b) { return a->def->name < b->def->name; });
         int cur = 0;
         for (size_t i = 0; i < cams.size(); i++) if (!cams[i]->values.empty() && cams[i]->values[0].getInt() == 1) cur = (int)i;
-        if (pressed(&PadState::right) || pressed(&PadState::left) || pressed(&PadState::up) || pressed(&PadState::down)) {
+        // secrets (see secretTap above)
+        int sb = bindOf(A_SECRET);
+        bool secHeld = sb >= 0 && physBtn(pad_, sb), secPress = secHeld && !physBtn(prevPad, sb), secUsed = false;
+        if (secHeld) {
+            bool d = (pad_.up || pad_.down) && (pad_.left || pad_.right);
+            bool pd = physBtn(prevPad, sb) && (prevPad.up || prevPad.down) && (prevPad.left || prevPad.right);
+            if (d && !pd) {
+                static const char* ab[4] = {"arcade button", "arcade button 2", "arcade button 3", "arcade button 4"};
+                secUsed = secretTap(rh, findObj(rh, ab[pad_.up ? (pad_.left ? 0 : 1) : (pad_.left ? 2 : 3)], false), 1);
+            }
+        }
+        if (secPress && !(pad_.up || pad_.down || pad_.left || pad_.right)) {
+            int camNum = atoi(cams[cur]->def->name.c_str() + 4);
+            if (pad_.l1) {
+                for (int k = 1; k <= 4 && !secUsed; k++) secUsed = tapObj(rh, findByName(rh, "cupcake " + std::to_string(k), true));
+            }
+            else if (pad_.r1) secUsed = camNum == 3 && secretTap(rh, findObj(rh, "puppet double", false), 2);
+            else if (camNum == 8) secUsed = secretTap(rh, findObj(rh, "bb double", false), 2);
+        }
+        if (!secHeld && (pressed(&PadState::right) || pressed(&PadState::left) || pressed(&PadState::up) || pressed(&PadState::down))) {
             int dx = (pad_.right ? 1 : 0) - (pad_.left ? 1 : 0), dy = (pad_.down ? 1 : 0) - (pad_.up ? 1 : 0);
             int nxt = -1;
             // camera map: fixed routes that follow the corridors (0 = stay); vents use the nearest button
@@ -1019,7 +1095,14 @@ static void controlButtons(Run* rh) {
                 {0, 4, 9, 0},    // 10
             };
             int num = atoi(cams[cur]->def->name.c_str() + 4);
-            if (num >= 1 && num <= 10) {
+            if (!optCamMap) {   // Extra Options > Camera Arrows: CYCLE = step through the numbers
+                int n = (int)cams.size(), step = (dx > 0 || dy > 0) ? 1 : -1;
+                bool vent = num >= 11;
+                for (int k = 1; k < n && nxt < 0; k++) {
+                    int i = ((cur + step * k) % n + n) % n;
+                    if ((atoi(cams[i]->def->name.c_str() + 4) >= 11) == vent) nxt = i;
+                }
+            } else if (num >= 1 && num <= 10) {
                 int d = dy < 0 ? 0 : dy > 0 ? 1 : dx < 0 ? 2 : 3;
                 int to = route[num][d];
                 if (to) for (size_t i = 0; i < cams.size(); i++) if (atoi(cams[i]->def->name.c_str() + 4) == to) nxt = (int)i;
@@ -1028,13 +1111,29 @@ static void controlButtons(Run* rh) {
         }
         if (act(A_CAMCLOSE)) tapAt(-12, 950, 230);                               // monitor down
         if (act(A_MAP)) tapObj(rh, findObj(rh, "toggle button", true));          // cams <-> vents
-        if (act(A_MUTE)) tapAt(-12, 114, 44);                                    // mute call
+        if (act(A_MUTE) && !secUsed) tapAt(-12, 114, 44);                        // mute call
         bool ventMode = cams[cur]->def->name >= std::string("cam 11");
         if (act(A_PLAY)) {
             if (ventMode) { float x, y; if (objScreenCenter(rh, cams[cur], x, y)) { tapAt(-12, x, y); pendTap = 6; pendX = x; pendY = y; } }  // double-tap seals the vent
             else tapObj(rh, findObj(rh, "play button", true));  // play audio (lure)
         }
         return;
+    }
+    // secrets in the office (see secretTap above)
+    {
+        int sb = bindOf(A_SECRET);
+        if (sb >= 0 && physBtn(pad_, sb) && !physBtn(prevPad, sb)) {
+            int night = counterOf(rh, "night number");
+            int dx = (pad_.right ? 1 : 0) - (pad_.left ? 1 : 0), dy = (pad_.down ? 1 : 0) - (pad_.up ? 1 : 0);
+            bool used = false;
+            if (pad_.r1 && night == 5) used = secretTap(rh, findObj(rh, "dark", false), 2);
+            else if (night == 4) {
+                // the plain button is also "mute call": do both (a stray 5 only restarts the code, which begins with 3)
+                if (!dx && !dy && bindOf(A_MUTE) == sb && findObj(rh, "mute", true)) tapAt(-17, 114, 44);
+                used = secretTap(rh, findByName(rh, "key " + std::to_string((dy + 1) * 3 + dx + 2), false), 1);
+            }
+            if (used) return;
+        }
     }
     // look left / right
     bool l = pad_.left || actHeld(A_LOOKL), r = pad_.right || actHeld(A_LOOKR);
@@ -1055,17 +1154,63 @@ static void controlButtons(Run* rh) {
 // ------------------------------------------------------------ Options > Button Mapping (the port's own menu)
 static struct { bool open = false, waiting = false, waitRelease = false; int sel = 0; } bm;
 static const int BM_ROWS = plat::A_COUNT + 1;   // row 0 = preset
-static const int BM_Y0 = 104, BM_RH = 40;
+static const int BM_Y0 = 100, BM_RH = 38;
 static const int OPT_FRAME = 26;
-#define PORT_VERSION "1.0.0"
+#define PORT_VERSION "1.1.0"
 static bool optItemHit(float x, float y) { return x >= 544 && x < 944 && y >= 520 && y < 650; }
 static bool anyPadHeld(const plat::PadState& p) {
     return p.up || p.down || p.left || p.right || p.cross || p.circle || p.square || p.triangle || p.l1 || p.r1 || p.start || p.select;
 }
-// returns true while the menu owns the input (the game then gets none)
+// ---- Options > Extra Options: the port's own settings, drawn in the Options screen's style
+static struct { bool open = false; int sel = 0; } ex;
+static const int EX_N = 7, EX_EXIT = 7, EX_COL0 = 4;   // items 0-3 in the left column, 4-6 in the right one
+static const char* const EX_LABEL[EX_N] = {"Button Mapping", "Camera Arrows", "Stick Cursor", "CRT Filter", "Menu Sounds", "Port Credit", "Loading Icon"};
+static std::string exValue(int i) {
+    using namespace plat;
+    switch (i) {
+        case 0: return bindPreset ? "CUSTOM" : "CLASSIC";
+        case 1: return optCamMap ? "MAP" : "CYCLE";
+        case 2: return optStick ? "ON" : "OFF";
+        case 3: return optCRT ? "ON" : "OFF";
+        case 4: return optMenuSnd ? "ON" : "OFF";
+        case 5: return optCredit ? "ON" : "OFF";
+        case 6: return optLoadIcon ? "ON" : "OFF";
+    }
+    return "EXIT";
+}
+// same grid as the game's Options: two columns (centres 280 / 744), label tops 56 + 160*row, value 80 px lower
+static void exPos(int i, int& cx, int& cy) {
+    if (i == EX_EXIT) { cx = 886; cy = 696; return; }
+    bool right = i >= EX_COL0;
+    cx = right ? 744 : 280; cy = 136 + (right ? i - EX_COL0 : i) * 160;
+}
+static void menuBlip();
+static bool exHit(float x, float y, int& i) {
+    for (i = 0; i <= EX_N; i++) {
+        int cx, cy; exPos(i, cx, cy);
+        if (i == EX_EXIT ? (x >= 624 && x < 944 && y >= 664 && y < 728) : (x >= cx - 200 && x < cx + 200 && y >= cy - 80 && y < cy + 32)) return true;
+    }
+    return false;
+}
+static void exActivate(int i) {
+    using namespace plat;
+    menuBlip();
+    switch (i) {
+        case 0: bm.open = true; bm.sel = 0; bm.waiting = false; return;
+        case 1: optCamMap ^= 1; break;
+        case 2: optStick ^= 1; break;
+        case 3: optCRT ^= 1; break;
+        case 4: optMenuSnd ^= 1; break;
+        case 5: optCredit ^= 1; break;
+        case 6: optLoadIcon ^= 1; break;
+        default: ex.open = false; bm.waitRelease = true; break;
+    }
+    saveBindings();
+}
+// returns true while the port's menus own the input (the game then gets none)
 static bool bindMenu(Run* rh) {
     using namespace plat;
-    if (rh->frameIndex != OPT_FRAME) { bm.open = bm.waiting = bm.waitRelease = false; return false; }
+    if (rh->frameIndex != OPT_FRAME) { bm.open = bm.waiting = bm.waitRelease = ex.open = false; return false; }
     auto pr = [&](bool PadState::*b) { return pad_.*b && !(prevPad.*b); };
     auto tapPos = [&](float& x, float& y) {
         for (int id : newTouches()) for (auto& t : touches()) if (t.id == id) { x = t.x; y = t.y; return true; }
@@ -1076,10 +1221,32 @@ static bool bindMenu(Run* rh) {
         bm.waitRelease = false; return false;
     }
     float tx, ty; bool tap = tapPos(tx, ty);
-    if (!bm.open) {
-        if (pr(&PadState::triangle) || (tap && optItemHit(tx, ty))) { bm.open = true; bm.sel = 0; bm.waiting = false; return true; }
-        return false;
+    if (!ex.open) {
+        if (pr(&PadState::triangle) || (tap && optItemHit(tx, ty))) { ex.open = true; ex.sel = 0; menuBlip(); }
+        return ex.open;
     }
+    if (!bm.open) {   // Extra Options page
+        int old = ex.sel;
+        // two columns: 0-3 left, 4-6 right; EXIT under the right column
+        auto colOf = [](int i) { return i >= EX_COL0 ? 1 : 0; };
+        auto rowOf = [](int i) { return i >= EX_COL0 ? i - EX_COL0 : i; };
+        auto at = [](int col, int row) { int n = col ? EX_N - EX_COL0 : EX_COL0; return (row < 0 || row >= n) ? EX_EXIT : col * EX_COL0 + row; };
+        if (pr(&PadState::up) || pr(&PadState::down)) {
+            int dy = pad_.down ? 1 : -1;
+            if (ex.sel == EX_EXIT) ex.sel = dy < 0 ? EX_N - 1 : EX_COL0;
+            else ex.sel = at(colOf(ex.sel), rowOf(ex.sel) + dy);
+        } else if (pr(&PadState::left) || pr(&PadState::right)) {
+            if (ex.sel == EX_EXIT) { if (pad_.left) ex.sel = EX_COL0 - 1; }
+            else ex.sel = at(1 - colOf(ex.sel), rowOf(ex.sel));
+        }
+        if (ex.sel != old) menuBlip();
+        int hit;
+        if (tap && exHit(tx, ty, hit)) { ex.sel = hit; exActivate(hit); }
+        else if (pr(&PadState::cross)) exActivate(ex.sel);
+        else if (pr(&PadState::circle) || pr(&PadState::start)) exActivate(EX_EXIT);
+        return true;
+    }
+    // Button Mapping editor (opened from Extra Options; back returns there)
     auto startEdit = [&]() {
         if (!bindPreset) { memcpy(bindCustom, kClassic, sizeof bindCustom); bindPreset = 1; }
         bm.waiting = true;
@@ -1096,13 +1263,13 @@ static bool bindMenu(Run* rh) {
     bool activate = pr(&PadState::cross);
     if (tap) {
         int row = (int)((ty - BM_Y0) / BM_RH);
-        if (ty >= 680) { bm.open = false; bm.waitRelease = true; saveBindings(); return true; }   // footer = back
+        if (ty >= 680) { bm.open = false; saveBindings(); return true; }   // footer = back
         if (ty >= BM_Y0 && row >= 0 && row < BM_ROWS) { if (row == bm.sel) activate = true; bm.sel = row; }
     }
     if (bm.sel == 0 && (activate || pr(&PadState::left) || pr(&PadState::right))) { bindPreset ^= 1; saveBindings(); }
     else if (bm.sel > 0 && activate) startEdit();
     if (pr(&PadState::triangle)) { memcpy(bindCustom, kClassic, sizeof bindCustom); bindPreset = 0; saveBindings(); }
-    if (pr(&PadState::circle) || pr(&PadState::start)) { bm.open = false; bm.waitRelease = true; saveBindings(); }
+    if (pr(&PadState::circle) || pr(&PadState::start)) { bm.open = false; saveBindings(); menuBlip(); }
     return true;
 }
 // ---- menus (title, extras, options): arrows move the game's selection square, X = press, O = back
@@ -1129,9 +1296,10 @@ static void collectMenu(Run* rh, std::vector<MItem>& v) {
     }
     // a dialog on a higher layer takes over (title: New Game yes/no)
     v.erase(std::remove_if(v.begin(), v.end(), [&](const MItem& m) { return m.zone->layer < topLayer; }), v.end());
-    if (rh->frameIndex == OPT_FRAME) v.push_back({544, 520, 944, 650, nullptr, "", true, 606, 608});
+    if (rh->frameIndex == OPT_FRAME) v.push_back({544, 520, 944, 650, nullptr, "", true, 744 - 57 - 38, 616 - 8});   // Extra Options ("OPEN" is 115 px wide)
     std::sort(v.begin(), v.end(), [](const MItem& p, const MItem& q) { return p.y1 != q.y1 ? p.y1 < q.y1 : p.x1 < q.x1; });
 }
+static void menuBlip() { if (plat::optMenuSnd) snd::play(74, 2, 1, -1); }   // the game's menu blip (channel 3)
 static void menuNav(Run* rh) {
     using namespace plat;
     if (!isMenuFrame(rh)) { mn.show = false; mn.frame = -1; return; }
@@ -1143,7 +1311,7 @@ static void menuNav(Run* rh) {
     if (mn.sel >= (int)mn.items.size()) mn.sel = (int)mn.items.size() - 1;
     bool dir = pr(&PadState::up) || pr(&PadState::down) || pr(&PadState::left) || pr(&PadState::right);
     if (dir) {
-        if (!mn.show) { mn.show = true; return; }
+        if (!mn.show) { mn.show = true; menuBlip(); return; }
         int dx = (pad_.right ? 1 : 0) - (pad_.left ? 1 : 0), dy = (pad_.down ? 1 : 0) - (pad_.up ? 1 : 0);
         auto& it = mn.items;
         float cx = (it[mn.sel].x1 + it[mn.sel].x2) / 2.f, cy = (it[mn.sel].y1 + it[mn.sel].y2) / 2.f;
@@ -1159,16 +1327,17 @@ static void menuNav(Run* rh) {
                 if (sc < bestS) { bestS = sc; best = i; }
             }
         if (best < 0 && dy) best = dy > 0 ? 0 : (int)it.size() - 1;   // wrap around vertically
-        if (best >= 0) mn.sel = best;
+        if (best >= 0 && best != mn.sel) { mn.sel = best; menuBlip(); }   // the game's menu blip (channel 3)
         if (getenv("FNAF_MENULOG")) { LOG("menu sel=%d of %d:", mn.sel, (int)it.size()); for (auto& m : it) LOG(" [%s %d,%d-%d,%d]", m.btn.c_str(), m.x1, m.y1, m.x2, m.y2); LOG("\n"); }
         return;
     }
     auto press = [&](const MItem& m) {
-        if (m.bindItem) { bm.open = true; bm.sel = 0; bm.waiting = false; return; }
+        menuBlip();
+        if (m.bindItem) { ex.open = true; ex.sel = 0; return; }
         tapObj(rh, m.zone);
     };
     if (pr(&PadState::cross)) {
-        if (!mn.show) { mn.show = true; return; }
+        if (!mn.show) { mn.show = true; menuBlip(); return; }
         press(mn.items[mn.sel]);
     }
     if (pr(&PadState::circle)) {   // back: Exit / No
@@ -1176,21 +1345,70 @@ static void menuNav(Run* rh) {
     }
 }
 static void drawMenuCursor(Run* rh) {
-    if (!mn.show || bm.open || !isMenuFrame(rh) || mn.items.empty() || mn.frame != rh->frameIndex) return;
+    if (!mn.show || bm.open || ex.open || !isMenuFrame(rh) || mn.items.empty() || mn.frame != rh->frameIndex) return;
     const MItem& m = mn.items[std::min(mn.sel, (int)mn.items.size() - 1)];
     // same white square the game shows next to a touched button (16x16, left of the button)
     gfx::rect(m.bx, m.by, 16, 16, 0xFFFFFF, 255);
 }
 
 static int uiFont(int size, bool bold) { return -100 - (size * 2 + (bold ? 1 : 0)); }
+// blocky glowing caps like the game's prerendered option values (white core, yellow-green rim, olive glow)
+static const char* pxGlyph(char c) {
+    static const char* const G[26] = {
+        "#####" "#...#" "#####" "#...#" "#...#",  "####." "#...#" "#####" "#...#" "#####",
+        "#####" "#...." "#...." "#...." "#####",  "####." "#...#" "#...#" "#...#" "####.",
+        "#####" "#...." "####." "#...." "#####",  "#####" "#...." "####." "#...." "#....",
+        "#####" "#...." "#.###" "#...#" "#####",  "#...#" "#...#" "#####" "#...#" "#...#",
+        "#####" "..#.." "..#.." "..#.." "#####",  "....#" "....#" "....#" "#...#" "#####",
+        "#...#" "#..#." "###.." "#..#." "#...#",  "#...." "#...." "#...." "#...." "#####",
+        "#...#" "##.##" "#.#.#" "#...#" "#...#",  "#...#" "##..#" "#.#.#" "#..##" "#...#",
+        "#####" "#...#" "#...#" "#...#" "#####",  "#####" "#...#" "#####" "#...." "#....",
+        "#####" "#...#" "#...#" "#..#." "###.#",  "#####" "#...#" "####." "#..#." "#...#",
+        "#####" "#...." "#####" "....#" "#####",  "#####" "..#.." "..#.." "..#.." "..#..",
+        "#...#" "#...#" "#...#" "#...#" "#####",  "#...#" "#...#" "#...#" ".#.#." "..#..",
+        "#...#" "#...#" "#.#.#" "##.##" "#...#",  "#...#" ".#.#." "..#.." ".#.#." "#...#",
+        "#...#" ".#.#." "..#.." "..#.." "..#..",  "#####" "...#." "..#.." ".#..." "#####"};
+    if (c >= 'A' && c <= 'Z') return G[c - 'A'];
+    if (c == '>') return "#...." ".##.." "...##" ".##.." "#....";
+    if (c == '<') return "....#" "..##." "##..." "..##." "....#";
+    return nullptr;
+}
+static const int PX_U = 5;   // cell size (game pixels)
+static int pxWidth(const std::string& t) { return t.empty() ? 0 : (int)t.size() * 6 * PX_U - PX_U; }
+static void pxText(const std::string& t, int cx, int cy) {
+    const int u = PX_U, x0 = cx - pxWidth(t) / 2, y0 = cy - 5 * u / 2;
+    for (int pass = 0; pass < 3; pass++)
+        for (size_t i = 0; i < t.size(); i++) {
+            const char* g = pxGlyph(t[i]); if (!g) continue;
+            for (int k = 0; k < 25; k++) {
+                if (g[k] != '#') continue;
+                int x = x0 + (int)i * 6 * u + (k % 5) * u, y = y0 + (k / 5) * u;
+                if (pass == 0) gfx::rect(x - 5, y - 5, u + 10, u + 10, 0x3D4800, 60);
+                else if (pass == 1) gfx::rect(x - 1, y - 1, u + 2, u + 2, 0xC8DC3C, 255);
+                else gfx::rect(x, y, u, u, 0xFFFFFF, 255);
+            }
+        }
+}
+static const int OPT_X_VAL = 744, OPT_Y_VAL = 616;   // the Options item: right column, last row
 static void drawBindMenu(Run* rh) {
     using namespace plat;
     const uint32_t YEL = 0xE4EE78, WHITE = 0xFFFFFF, GREY = 0x9A9A9A;
-    if (!bm.open) {   // the item on the Options screen, under "Forced Subtitles"
-        Obj* lbl = findObj(rh, "Controller Size.String", false);
-        int lf = lbl ? lbl->textFont : uiFont(26, false);
-        gfx::text(lf, "Button Mapping", 544, 536, 400, 48, WHITE, 1 | 4, 255);
-        gfx::text(uiFont(46, true), bindPreset ? "CUSTOM" : "CLASSIC", 544, 586, 400, 60, YEL, 1 | 4, 255);
+    Obj* lbl = findObj(rh, "Controller Size.String", false);
+    int lf = lbl ? lbl->textFont : uiFont(26, false), lfl = lbl ? (lbl->textFlags & 0xF) : (1 | 4);
+    if (!ex.open) {   // the item on the Options screen, under "Forced Subtitles"
+        gfx::text(lf, "Extra Options", 544, 536, 400, 48, WHITE, lfl, 255);
+        pxText("OPEN", OPT_X_VAL, OPT_Y_VAL);
+        return;
+    }
+    if (!bm.open) {   // Extra Options page (the game's own Options items are hidden meanwhile)
+        for (int i = 0; i <= EX_N; i++) {
+            int cx, cy; exPos(i, cx, cy);
+            std::string v = exValue(i);
+            if (i < EX_N) gfx::text(lf, EX_LABEL[i], cx - 200, cy - 80, 400, 48, WHITE, lfl, 255);
+            pxText(v, cx, cy);
+            if (i == ex.sel) gfx::rect(cx - pxWidth(v) / 2 - 38, cy - 8, 16, 16, 0xFFFFFF, 255);
+        }
+        gfx::text(lf, "Ported by Nox   V " PORT_VERSION, 80, 676, 520, 40, GREY, 4, 255);
         return;
     }
     gfx::rect(0, 0, 1024, 768, 0x000000, 248);
@@ -1216,6 +1434,56 @@ static void drawBindMenu(Run* rh) {
 
 // ------------------------------------------------------------ drawing
 namespace gfx { void beginCapture(int bg); void panorama(float fB); }
+// ------------------------------------------------------------ pause menu (START during a night or a minigame)
+namespace snd { void pauseDevice(bool p); }
+static struct { bool on = false, waitRelease = false; int sel = 0; } pz;
+static const char* const PZ_ITEM[2] = {"RESUME", "QUIT TO MENU"};
+static bool pausable(Run* rh) { int f = rh->frameIndex; return f == 3 || f == 16 || (f >= 19 && f <= 24); }
+static void pauseClose() { pz.on = false; pz.waitRelease = true; snd::pauseDevice(false); }
+// returns true while paused: the game neither steps nor gets input
+static bool pauseMenu(Run* rh) {
+    using namespace plat;
+    auto pr = [&](bool PadState::*b) { return pad_.*b && !(prevPad.*b); };
+    if (pz.waitRelease) { if (anyPadHeld(pad_)) return true; pz.waitRelease = false; return false; }
+    if (!pausable(rh) || bm.open || ex.open) { if (pz.on) pauseClose(); return false; }
+    if (!pz.on) {
+        if (!pr(&PadState::start)) return false;
+        pz.on = true; pz.sel = 0; snd::pauseDevice(true);
+        return true;
+    }
+    if (pr(&PadState::up) || pr(&PadState::down)) pz.sel ^= 1;
+    int pick = -1;
+    for (int id : newTouches()) for (auto& t : touches()) if (t.id == id)
+        for (int k = 0; k < 2; k++) if (t.y >= 380 + k * 100 - 40 && t.y < 380 + k * 100 + 40 && t.x >= 260 && t.x < 764) { pz.sel = k; pick = k; }
+    if (pr(&PadState::cross)) pick = pz.sel;
+    if (pr(&PadState::circle) || pr(&PadState::start)) pick = 0;
+    if (pick == 0) pauseClose();
+    else if (pick == 1) { pauseClose(); rh->nextFrame = 1; }   // back to the title screen (the night's progress is kept, like quitting the app)
+    return true;
+}
+static void drawPause(Run* rh) {
+    if (!pz.on) return;
+    gfx::rect(0, 0, rh->app->w, rh->app->h, 0x000000, 190);
+    int cx = rh->app->w / 2;
+    pxText("PAUSED", cx, 250);
+    for (int k = 0; k < 2; k++) {
+        int y = 380 + k * 100;
+        pxText(PZ_ITEM[k], cx, y);
+        if (k == pz.sel) gfx::rect(cx - pxWidth(PZ_ITEM[k]) / 2 - 38, y - 8, 16, 16, 0xFFFFFF, 255);
+    }
+    gfx::text(uiFont(24, false), "✕ select    ○ / START resume", 0, 640, rh->app->w, 50, 0x9A9A9A, 1 | 4, 255);
+}
+// Extra Options > CRT Filter: soft scanlines over the 8-bit minigames
+static void drawCRT(Run* rh) {
+    int f = rh->frameIndex;
+    if (!plat::optCRT || !(f == 16 || (f >= 19 && f <= 24))) return;
+    for (int y = 0; y < rh->app->h; y += 4) gfx::rect(0, y + 2, rh->app->w, 2, 0x000000, 70);
+    for (int i = 0; i < 6; i++) {   // darker edges
+        int a = 60 - i * 10, w = 6 + i * 6;
+        gfx::rect(0, 0, w, rh->app->h, 0x000000, a / 3); gfx::rect(rh->app->w - w, 0, w, rh->app->h, 0x000000, a / 3);
+    }
+}
+
 void Run::draw() {
     gfx::begin(fr ? fr->bg : 0);
     if (!fr) return;
@@ -1224,7 +1492,12 @@ void Run::draw() {
     if (persp && !getenv("FNAF_NOPERSP")) gfx::beginCapture(fr->bg); else persp = nullptr;
     std::vector<Obj*> sorted(objects.begin(), objects.end());
     std::stable_sort(sorted.begin(), sorted.end(), [](Obj* a, Obj* b) { return a->z < b->z; });
+    // the CRT filter goes under the on-screen joystick's layer (the minigame picture only)
+    int crtLayer = -1;
+    if (plat::optCRT) for (Obj* o : objects) if (!o->dead && o->def->name == "vjoy_dpad.Active") { crtLayer = o->layer; break; }
+    bool crtDone = false;
     for (size_t L = 0; L < fr->layers.size(); L++) {
+        if ((int)L == crtLayer && !crtDone) { drawCRT(this); crtDone = true; }
         if (L < layerVisible.size() && !layerVisible[L]) continue;
         LayerDef& ld = fr->layers[L];
         float ox = (ld.options & 1) ? winX * ld.xCoef : (float)winX;
@@ -1236,6 +1509,7 @@ void Run::draw() {
         }
         for (Obj* o : sorted) {
             if (o->layer != (int)L || o->dead || !o->visible || !o->shown) continue;
+            if (ex.open && frameIndex == OPT_FRAME && L == 3) continue;   // Extra Options replaces the Options items
             if (o == persp) {
                 float fB = 150.0f / 768.0f;
                 if (o->ext) fB = o->ext->expression(this, 0).getInt() / (float)app->h;
@@ -1255,7 +1529,7 @@ void Run::draw() {
                     break;
                 case 3:
                     gfx::text(o->textFont, o->text, (int)x, (int)y, o->boxW, o->boxH, o->textColor, o->textFlags & 0xF, op);
-                    if (frameIndex == 1 && o->def->name == "copyright.String") {   // port credit, top-right of the title screen
+                    if (frameIndex == 1 && plat::optCredit && o->def->name == "copyright.String") {   // port credit, top-right of the title screen
                         gfx::text(o->textFont, "Ported by Nox", 1000 - o->boxW, 16, o->boxW, o->boxH, o->textColor, o->textFlags & 0xF, op);
                         gfx::text(o->textFont, "V " PORT_VERSION, 1000 - o->boxW, 16 + o->boxH * 2 / 3, o->boxW, o->boxH, o->textColor, o->textFlags & 0xF, op);
                     }
@@ -1297,12 +1571,14 @@ void Run::draw() {
             }
         }
     }
+    if (!crtDone) drawCRT(this);
     if (frameIndex == OPT_FRAME) drawBindMenu(this);
     drawMenuCursor(this);
     if (plat::cursorVisible()) {
         gfx::rect(plat::cursorX() - 6, plat::cursorY() - 1, 13, 3, 0xFFFFFF, 220);
         gfx::rect(plat::cursorX() - 1, plat::cursorY() - 6, 3, 13, 0xFFFFFF, 220);
     }
+    drawPause(this);
 }
 
 // ------------------------------------------------------------ main
@@ -1376,7 +1652,16 @@ int main(int argc, char** argv) {
         bool shot = false; std::string shotName;
         if (scr) { plat::prevPad = plat::pad_; plat::scriptStep(simTime, shot, shotName); if (plat::scriptGoto >= 0) { rh->nextFrame = plat::scriptGoto; plat::scriptGoto = -1; }
             if (!plat::scriptCset.empty()) { rh->setCounters(plat::scriptCset); plat::scriptCset.clear(); } }
-        plat::cursorAllowed = rh->frameIndex != 3;
+        if (pauseMenu(rh)) {   // paused: draw the frozen game and the menu, nothing steps
+            plat::blockInput();
+            if (rh->nextFrame < 0) {
+                gfx::pump(12u << 20); rh->draw(); gfx::end();
+                if (shot && shotName != "DUMP") gfx::screenshot(shotName.c_str());
+                if (maxMs >= 0 && simTime >= maxMs) break;
+                continue;
+            }
+        }
+        plat::cursorAllowed = rh->frameIndex != 3 && plat::optStick;
         if (bindMenu(rh)) plat::blockInput(); else { menuNav(rh); controlButtons(rh); }
         rh->timerDelta = dt; rh->timer += dt;
         if (headless && !getenv("FNAF_AUDIO")) snd::advance((int)dt);
@@ -1386,8 +1671,9 @@ int main(int argc, char** argv) {
             int nf = rh->nextFrame;
             rh->endFrame();
             touchReset();
-            snd::stopAll();
+            if (!(app->gaNewFlags & 1)) snd::stopAll();   // FNaF 3 sets "play samples over frames": menu music keeps going
             if (nf >= (int)app->frameOffsets.size()) break;
+            LOG("-> frame %d\n", nf);
             rh->startFrame(nf);
         }
         gfx::pump(12u << 20);

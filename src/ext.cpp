@@ -194,7 +194,19 @@ struct ExtMT : ExtBase {
     }
     bool selectUnder(Run* rh, short oi, int slot) {
         if (slot < 0 || slot >= 10 || !gTouch[slot].active) return false;
-        return rh->filter(oi, false, [&](Obj* o) { int x1, y1, x2, y2; rh->bbox(o, x1, y1, x2, y2); int tx = (int)gTouch[slot].x, ty = (int)gTouch[slot].y; return tx >= x1 && tx < x2 && ty >= y1 && ty < y2; });
+        // when several instances overlap under the finger (the camera-map hitboxes do), keep only the one whose
+        // centre is closest; otherwise a finger wobbling into the neighbour's hitbox cancels the camera switch
+        int tx = (int)gTouch[slot].x, ty = (int)gTouch[slot].y;
+        Obj* best = nullptr; long bestD = 0;
+        rh->filter(oi, false, [&](Obj* o) {
+            int x1, y1, x2, y2; rh->bbox(o, x1, y1, x2, y2);
+            if (tx >= x1 && tx < x2 && ty >= y1 && ty < y2) {
+                long dx = 2 * tx - x1 - x2, dy = 2 * ty - y1 - y2, d = dx * dx + dy * dy;
+                if (!best || d < bestD) { best = o; bestD = d; }
+            }
+            return true;
+        });
+        return rh->filter(oi, false, [&](Obj* o) { return o == best; });
     }
     bool condition(Run* rh, int num, Evt& e) override {
         switch (num) {
