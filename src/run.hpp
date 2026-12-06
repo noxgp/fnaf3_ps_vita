@@ -152,6 +152,7 @@ struct Run {
     std::map<int, Obj*> forEachCur;
     // misc
     std::vector<bool> layerVisible;
+    bool layerOn(const Obj* o) const { return o->layer < 0 || o->layer >= (int)layerVisible.size() || layerVisible[o->layer]; }
     int displayW = 960, displayH = 544;
 
     // --- api

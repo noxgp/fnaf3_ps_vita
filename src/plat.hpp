@@ -20,6 +20,7 @@ bool alphaAt(int handle, int px, int py);   // pixel opacity test (local image c
 void screenshot(const char* path);
 void setPerspective(bool on, float amount);
 void setLetterbox(bool on);                                  // Display Mode: 4:3 with borders instead of stretched
+void viewSize(int& w, int& h);   // the picture on screen in pixels (725x544 in 4:3 mode)
 void touchToGame(float nx, float ny, float& x, float& y);    // normalized touch -> frame coords
 void screenToGame(float px, float py, float& x, float& y);   // window pixels -> frame coords
 void flushCache();

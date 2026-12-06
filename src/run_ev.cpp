@@ -162,13 +162,13 @@ bool Run::evalCond(Evt& c, bool first) {
             case CODE(-6, -2): return R(keys[keyFromParam(c.p[0])]);
             case CODE(-6, -4): {   // mouse over object
                 int mx = mouseX, my = mouseY;
-                return filter(c.p[0].oi, neg, [&](Obj* o) { return o->visible && o->shown && pointIn(o, mx, my); });
+                return filter(c.p[0].oi, neg, [&](Obj* o) { return o->visible && o->shown && layerOn(o) && pointIn(o, mx, my); });
             }
             case CODE(-6, -5): return R(clickCount > 0 && (c.p[0].s1 & 0xFF) == 0);
             case CODE(-6, -7): {   // click on object
                 if (!(clickCount > 0 && (c.p[0].s1 & 0xFF) == 0)) return false;
                 int mx = mouseX, my = mouseY;
-                return filter(c.p[1].oi, false, [&](Obj* o) { return o->visible && o->shown && pointIn(o, mx, my); });
+                return filter(c.p[1].oi, false, [&](Obj* o) { return o->visible && o->shown && layerOn(o) && pointIn(o, mx, my); });
             }
             default: break;
         }
@@ -274,8 +274,10 @@ bool Run::evalCond(Evt& c, bool first) {
                 return v && compareValues(*v, w, cmp);
             });
         }
-        case -28: return filter(oi, neg, [&](Obj* o) { return !o->visible || !o->shown; });
-        case -29: return filter(oi, neg, [&](Obj* o) { return o->visible && o->shown; });
+        // an object on a hidden layer counts as hidden (the title's confirm box hides the menu layer, whose
+        // Continue button sits under "No")
+        case -28: return filter(oi, neg, [&](Obj* o) { return !o->visible || !o->shown || !layerOn(o); });
+        case -29: return filter(oi, neg, [&](Obj* o) { return o->visible && o->shown && layerOn(o); });
         case -32: {
             int n = selCount(oi);
             return R(compareInts(n, evalInt(c.p[0]), c.p[0].exp.cmp));

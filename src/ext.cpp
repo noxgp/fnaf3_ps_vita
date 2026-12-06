@@ -197,16 +197,15 @@ struct ExtMT : ExtBase {
         // when several instances overlap under the finger (the camera-map hitboxes do), keep only the one whose
         // centre is closest; otherwise a finger wobbling into the neighbour's hitbox cancels the camera switch
         int tx = (int)gTouch[slot].x, ty = (int)gTouch[slot].y;
-        Obj* best = nullptr; long bestD = 0;
-        rh->filter(oi, false, [&](Obj* o) {
+        // (instances sharing the same centre all stay: the title menu stacks one touch zone per layer)
+        auto dist = [&](Obj* o, long& d) {
             int x1, y1, x2, y2; rh->bbox(o, x1, y1, x2, y2);
-            if (tx >= x1 && tx < x2 && ty >= y1 && ty < y2) {
-                long dx = 2 * tx - x1 - x2, dy = 2 * ty - y1 - y2, d = dx * dx + dy * dy;
-                if (!best || d < bestD) { best = o; bestD = d; }
-            }
-            return true;
-        });
-        return rh->filter(oi, false, [&](Obj* o) { return o == best; });
+            if (!(tx >= x1 && tx < x2 && ty >= y1 && ty < y2)) return false;
+            long dx = 2 * tx - x1 - x2, dy = 2 * ty - y1 - y2; d = dx * dx + dy * dy; return true;
+        };
+        bool any = false; long bestD = 0;
+        rh->filter(oi, false, [&](Obj* o) { long d; if (dist(o, d) && (!any || d < bestD)) { any = true; bestD = d; } return true; });
+        return rh->filter(oi, false, [&](Obj* o) { long d; return dist(o, d) && d == bestD; });
     }
     bool condition(Run* rh, int num, Evt& e) override {
         switch (num) {
@@ -386,8 +385,10 @@ struct ExtAndroidPlus : ExtBase {
             case 4: return Value(960.0 / 220.0);      // physical width in inches (sizes the touch joystick)
             case 5: return Value(544.0 / 220.0);
             case 6: case 7: case 8: return Value(220.0);
-            case 37: return Value(rh->displayW);      // view size in pixels
-            case 38: return Value(rh->displayH);
+            // view size in pixels: 960x544, or 725x544 in 4:3 mode (the game sizes the touch joystick and
+            // its buttons from this aspect ratio)
+            case 37: { int w, h; gfx::viewSize(w, h); return Value(w); }
+            case 38: { int w, h; gfx::viewSize(w, h); return Value(h); }
         }
         return Value(0);
     }
