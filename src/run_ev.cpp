@@ -30,7 +30,7 @@ static bool readPosition(Run* rh, Param& p, int& x, int& y, int& layer, int& dir
     if (p.posParent != -1) {
         Obj* par = rh->exprObject(p.posParent);
         if (!par) return false;
-        x += par->x; y += par->y;
+        x += par->x + rh->indepX(par); y += par->y + rh->indepY(par);
         if (layer == -1 || true) layer = par->layer;
         if (p.posFlags & 2) dir = par->rcDir;
     }
@@ -230,8 +230,8 @@ bool Run::evalCond(Evt& c, bool first) {
             int mask = c.p[0].hasExp ? (1 << (evalInt(c.p[0]) & 31)) : c.p[0].i1;
             return filter(oi, neg, [&](Obj* o) { return (mask >> (o->rcDir & 31)) & 1; });
         }
-        case -16: return filter(oi, neg, [&](Obj* o) { return compareInts(o->y, evalInt(c.p[0]), c.p[0].exp.cmp); });
-        case -17: return filter(oi, neg, [&](Obj* o) { return compareInts(o->x, evalInt(c.p[0]), c.p[0].exp.cmp); });
+        case -16: return filter(oi, neg, [&](Obj* o) { return compareInts(o->y + indepY(o), evalInt(c.p[0]), c.p[0].exp.cmp); });
+        case -17: return filter(oi, neg, [&](Obj* o) { return compareInts(o->x + indepX(o), evalInt(c.p[0]), c.p[0].exp.cmp); });
         case -20: case -21: {
             if (first && curTrigger == 5 && trigObj && trigParam0 == hi) { setSelection(oi, {trigObj}); return trigObj->oi == oi; }
             if (hi == -21) return filter(oi, neg, [&](Obj* o) { return o->mv && o->mv->type == 5 && o->pathStep >= (int)o->mv->steps.size(); });
@@ -404,6 +404,7 @@ void Run::execAction(Evt& a) {
                 if (!readPosition(this, p, x, y, l, d)) return;
                 Obj* o = createObject(p.cdpOi, x, y, l, p.cdpHFII);
                 if (!o) return;
+                o->x -= indepX(o); o->y -= indepY(o);
                 if (o->hasAnim && (p.posFlags & 8) == 0) { o->rcDir = d & 31; }
                 // like Fusion's evt_AddCurrentObject: if this event already touched the object's list (conditions
                 // or an earlier action), the new instance is appended to the selection, otherwise it becomes the
@@ -423,9 +424,9 @@ void Run::execAction(Evt& a) {
     if (!o) return;
     switch (hi) {
         case 0: return;
-        case 1: { int x, y, l, d; if (readPosition(this, a.p[0], x, y, l, d)) { o->x = x; o->y = y; } return; }
-        case 2: o->x = evalInt(a.p[0]); return;
-        case 3: o->y = evalInt(a.p[0]); return;
+        case 1: { int x, y, l, d; if (readPosition(this, a.p[0], x, y, l, d)) { o->x = x - indepX(o); o->y = y - indepY(o); } return; }
+        case 2: o->x = evalInt(a.p[0]) - indepX(o); return;
+        case 3: o->y = evalInt(a.p[0]) - indepY(o); return;
         case 4:
             if (o->mv && o->mv->type == 4) { if (!o->ballStop) { o->ballStop = o->rcSpeed | 0x8000; o->rcSpeed = 0; o->ballSpeed = 0; } return; }
             if (o->mv && o->mv->type == 5) pathStop(o); o->mvStopped = true; o->rcSpeed = 0; return;
@@ -436,7 +437,7 @@ void Run::execAction(Evt& a) {
             int v = std::max(0, std::min(250, evalInt(a.p[0]))); o->mvSpeed = v;
             if (o->mv && o->mv->type == 4) { o->rcSpeed = v; o->ballSpeed = v << 8; o->ballStop = 0; return; }
             if (o->mv && o->mv->type == 5) { o->mtSpeed = v; o->rcSpeed = v; o->mvStopped = false; } return; }
-        case 14: { int x, y, l, d; if (readPosition(this, a.p[0], x, y, l, d)) { double ang = atan2(-(double)(y - o->y), (double)(x - o->x)); int dd = (int)lround(ang * 16.0 / M_PI); o->rcDir = ((dd % 32) + 32) % 32; updateAnim(o, false); } return; }
+        case 14: { int x, y, l, d; if (readPosition(this, a.p[0], x, y, l, d)) { double ang = atan2(-(double)(y - o->y - indepY(o)), (double)(x - o->x - indepX(o))); int dd = (int)lround(ang * 16.0 / M_PI); o->rcDir = ((dd % 32) + 32) % 32; updateAnim(o, false); } return; }
         case 15: o->raAnimStopped = true; return;
         case 16: o->raAnimStopped = false; return;
         case 17: { int an = a.p[0].hasExp ? evalInt(a.p[0]) : a.p[0].s1; if (o->hasAnim) setAnimForced(this, o, an); return; }

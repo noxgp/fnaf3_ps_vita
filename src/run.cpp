@@ -649,14 +649,14 @@ Value Run::evalToken() {
         // common object expressions
         if (lo < 32 || hi < 80) {
             switch (hi) {
-                case 1: return Value(o ? o->y : 0);
+                case 1: return Value(o ? o->y + indepY(o) : 0);
                 case 2: return Value(o ? o->raAnimFrame : 0);
                 case 6: return Value(o ? o->rcDir : 0);
                 case 7: { if (!o) return Value(0); int a, b, c, d; bbox(o, a, b, c, d); return Value(a); }
                 case 8: { if (!o) return Value(0); int a, b, c, d; bbox(o, a, b, c, d); return Value(c); }
                 case 9: { if (!o) return Value(0); int a, b, c, d; bbox(o, a, b, c, d); return Value(b); }
                 case 10: { if (!o) return Value(0); int a, b, c, d; bbox(o, a, b, c, d); return Value(d); }
-                case 11: return Value(o ? o->x : 0);
+                case 11: return Value(o ? o->x + indepX(o) : 0);
                 case 12: return Value(o ? o->number : 0);
                 case 14: return Value(o ? o->raAnimOn : 0);
                 case 16: { if (!o) return Value(0); Value* p = objValue(o, t.num); return p ? *p : Value(0); }

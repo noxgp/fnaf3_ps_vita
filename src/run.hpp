@@ -152,6 +152,10 @@ struct Run {
     std::map<int, Obj*> forEachCur;
     // misc
     std::vector<bool> layerVisible;
+    // scroll-independent objects ("follow the frame" off) are stored in screen coordinates; the game's events
+    // see them in frame coordinates, like Fusion, which moves them along with every scroll
+    int indepX(const Obj* o) const { return (o->def->oeFlags & 2048) ? winX : 0; }
+    int indepY(const Obj* o) const { return (o->def->oeFlags & 2048) ? winY : 0; }
     bool layerOn(const Obj* o) const { return o->layer < 0 || o->layer >= (int)layerVisible.size() || layerVisible[o->layer]; }
     int displayW = 960, displayH = 544;
 

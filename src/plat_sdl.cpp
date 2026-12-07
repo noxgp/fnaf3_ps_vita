@@ -793,7 +793,7 @@ void loadScript(const char* p) {
     }
     fclose(f);
 }
-int scriptGoto = -1; std::string scriptCset;
+int scriptGoto = -1; std::string scriptCset, scriptOpos;
 bool scriptStep(int64_t tms, bool& wantShot, std::string& shotName) {
     while (scriptPos < script.size() && script[scriptPos].t <= tms) {
         ScriptEv& e = script[scriptPos++];
@@ -806,6 +806,7 @@ bool scriptStep(int64_t tms, bool& wantShot, std::string& shotName) {
         else if (e.cmd == "dump") { wantShot = true; shotName = "DUMP"; }
         else if (e.cmd == "quit") quitReq = true;
         else if (e.cmd == "goto") scriptGoto = e.a;   // test: jump to frame (keeps globals)
+        else if (e.cmd == "opos") scriptOpos = e.s;   // test: "opos name,x,y" moves an object (_ = space)
         else if (e.cmd == "cset") { scriptCset = e.s; for (char& ch : scriptCset) if (ch == '_') ch = ' '; }   // test: "cset name=value,..." (_ = space)
         else if (e.cmd == "pad") {
             bool* f[] = {&pad_.up, &pad_.down, &pad_.left, &pad_.right, &pad_.cross, &pad_.circle, &pad_.square, &pad_.triangle, &pad_.l1, &pad_.r1, &pad_.start, &pad_.select};
@@ -901,7 +902,7 @@ int cursorX() { return (int)curX; }
 int cursorY() { return (int)curY; }
 }  // namespace plat
 namespace snd { void initSilent(); void advance(int ms); }
-namespace plat { extern int scriptGoto; extern std::string scriptCset; void loadScript(const char*); bool scriptStep(int64_t, bool&, std::string&); bool cursorVisible(); int cursorX(); int cursorY(); }
+namespace plat { extern int scriptGoto; extern std::string scriptCset, scriptOpos; void loadScript(const char*); bool scriptStep(int64_t, bool&, std::string&); bool cursorVisible(); int cursorX(); int cursorY(); }
 
 // ------------------------------------------------------------ button shortcuts
 static struct { int state = 0, timer = 0, dir = 0, taps = 1; float tx = 0, ty = 0; } macro;
@@ -1157,7 +1158,7 @@ static struct { bool open = false, waiting = false, waitRelease = false; int sel
 static const int BM_ROWS = plat::A_COUNT + 1;   // row 0 = preset
 static const int BM_Y0 = 100, BM_RH = 38;
 static const int OPT_FRAME = 26;
-#define PORT_VERSION "1.0.2"
+#define PORT_VERSION "1.0.3"
 static bool optItemHit(float x, float y) { return x >= 544 && x < 944 && y >= 520 && y < 650; }
 static bool anyPadHeld(const plat::PadState& p) {
     return p.up || p.down || p.left || p.right || p.cross || p.circle || p.square || p.triangle || p.l1 || p.r1 || p.start || p.select;
@@ -1652,7 +1653,13 @@ int main(int argc, char** argv) {
         simTime += dt;
         bool shot = false; std::string shotName;
         if (scr) { plat::prevPad = plat::pad_; plat::scriptStep(simTime, shot, shotName); if (plat::scriptGoto >= 0) { rh->nextFrame = plat::scriptGoto; plat::scriptGoto = -1; }
-            if (!plat::scriptCset.empty()) { rh->setCounters(plat::scriptCset); plat::scriptCset.clear(); } }
+            if (!plat::scriptCset.empty()) { rh->setCounters(plat::scriptCset); plat::scriptCset.clear(); }
+            if (!plat::scriptOpos.empty()) {
+                std::string n = plat::scriptOpos; for (char& ch : n) if (ch == '_') ch = ' ';
+                size_t c1 = n.find(','), c2 = n.rfind(',');
+                if (c1 != std::string::npos && c2 > c1) for (Obj* o : rh->objects) if (!o->dead && o->def->name == n.substr(0, c1)) { o->x = atoi(n.c_str() + c1 + 1); o->y = atoi(n.c_str() + c2 + 1); }
+                plat::scriptOpos.clear();
+            } }
         if (pauseMenu(rh)) {   // paused: draw the frozen game and the menu, nothing steps
             plat::blockInput();
             if (rh->nextFrame < 0) {
@@ -1680,7 +1687,7 @@ int main(int argc, char** argv) {
         gfx::pump(12u << 20);
         rh->draw();
         if (shot && shotName == "DUMP") {
-            for (Obj* o : rh->objects) { int a, b, c, d; rh->bbox(o, a, b, c, d); LOG("obj%s %s oi=%d t=%d pos=%d,%d box=%d,%d-%d,%d L%d vis=%d shown=%d img=%d anim=%d fr=%d blend=%d z=%d v0=%g v1=%g c=%g fl=%x\n", (o->mv && o->mv->type == 5) ? "[path]" : "", o->def->name.c_str(), o->oi, o->type, o->x, o->y, a, b, c, d, o->layer, o->visible, o->shown, o->img, o->raAnimOn, o->raAnimFrame, o->blend, o->z, o->values.size() > 0 ? o->values[0].getDouble() : 0.0, o->values.size() > 1 ? o->values[1].getDouble() : 0.0, o->cval.getDouble(), o->flags); }
+            for (Obj* o : rh->objects) { int a, b, c, d; rh->bbox(o, a, b, c, d); LOG("obj%s %s oi=%d t=%d pos=%d,%d box=%d,%d-%d,%d L%d vis=%d shown=%d img=%d anim=%d fr=%d blend=%d z=%d v0=%g v1=%g c=%g fl=%x oe=%x\n", (o->mv && o->mv->type == 5) ? "[path]" : "", o->def->name.c_str(), o->oi, o->type, o->x, o->y, a, b, c, d, o->layer, o->visible, o->shown, o->img, o->raAnimOn, o->raAnimFrame, o->blend, o->z, o->values.size() > 0 ? o->values[0].getDouble() : 0.0, o->values.size() > 1 ? o->values[1].getDouble() : 0.0, o->cval.getDouble(), o->flags, o->def->oeFlags); }
             for (size_t i = 0; i < rh->gvals.size(); i++) if (rh->gvals[i].getDouble() != 0) LOG("g%d=%g ", (int)i, rh->gvals[i].getDouble());
             for (auto& kv : rh->grp) LOG("grp%d=%d ", kv.first, kv.second.active);
             LOG("\n");
