@@ -62,6 +62,8 @@ These are the **Classic** controls. To change them, go to **Options → Extra Op
 
 ## Installation
 
+> **No computer?** You can do everything with an Android phone: see [PHONE-INSTALL.md](PHONE-INSTALL.md).
+
 You need a Vita with HENkaku/Ensō and VitaShell. You also need a PC with Python 3.8+.
 
 1. **Get the APK.** Use the FNaF 3 Android APK version 2.0.4 from your own purchase.
