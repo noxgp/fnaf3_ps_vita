@@ -69,7 +69,7 @@ struct Obj {
     int mvType = 0;  MoveDef* mv = nullptr; bool mvStopped = true; int mvSpeed = 0;
     int ballSpeed = 0, ballStop = 0; double ballFX = 0, ballFY = 0;   // bouncing-ball movement
     int pathStep = 0; double pathPos = 0; int pathPause = 0; double fx = 0, fy = 0;
-    int mtSpeed = 0, mtStopSpeed = 0, mtPause = 0, mtLen = 0, mtCos = 0, mtSin = 0, mtXO = 0, mtYO = 0, mtXD = 0, mtYD = 0, mtXS = 0, mtYS = 0; double mtCalc = 0;
+    int mtSpeed = 0, mtStopSpeed = 0, mtPause = 0, mtLen = 0, mtCos = 0, mtSin = 0, mtXO = 0, mtYO = 0, mtXD = 0, mtYD = 0, mtXS = 0, mtYS = 0; double mtCalc = 0; bool mtBack = false;
     // extension
     ExtBase* ext = nullptr;
     // runtime
@@ -212,7 +212,7 @@ struct Run {
     void moveObjects();
     void moveBall(Obj* o);
     void setCounters(const std::string& list);   // test helper
-    void pathGo(Obj* o, int i);
+    void pathGo(Obj* o, int i, bool back = false);
     void pathStop(Obj* o);
     void pathStart(Obj* o);
     // value helpers
@@ -222,7 +222,7 @@ struct Run {
     void resortZ();
     int zCounter = 0;
     int winX = 0, winY = 0;
-    struct Bkd { int x, y, w, h, img, layer, obstacle, type; int color; short oi; };
+    struct Bkd { int x, y, w, h, img, layer, obstacle, type; int color; short oi; bool tile = false; };
     std::vector<Bkd> backdrops;
     std::vector<std::pair<int, std::vector<Obj*>>> forEachPending;
     void runForEach(int id, std::vector<Obj*>& list);

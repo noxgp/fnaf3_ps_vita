@@ -192,6 +192,16 @@ static SDL_Texture* makeTex(int h, std::vector<uint8_t>& b) {
     Uint32 fmt = ii->tf == 1 ? SDL_PIXELFORMAT_ABGR8888 : (ii->tf == 2 ? SDL_PIXELFORMAT_RGBA4444 : SDL_PIXELFORMAT_RGB565);
     int bpp = ii->tf == 1 ? 4 : 2;
     SDL_Texture* t = SDL_CreateTexture(ren, fmt, SDL_TEXTUREACCESS_STATIC, stride, ii->th);
+    if (!t && !lru.empty()) {   // out of video memory: drop the older half of the cache and try once more
+        LOG("tex create fail %d (%dx%d, cache %.1f MB): %s - freeing cache\n", h, stride, ii->th, texBytes / 1048576.0, SDL_GetError());
+        size_t target = texBytes / 2;
+        while (texBytes > target && !lru.empty()) {
+            int old = lru.back(); lru.pop_back();
+            auto it = texs.find(old);
+            if (it != texs.end()) { SDL_DestroyTexture(it->second.t); texBytes -= it->second.bytes; texs.erase(it); }
+        }
+        t = SDL_CreateTexture(ren, fmt, SDL_TEXTUREACCESS_STATIC, stride, ii->th);
+    }
     if (!t) { LOG("tex create fail %d: %s\n", h, SDL_GetError()); return nullptr; }
     SDL_UpdateTexture(t, nullptr, b.data(), stride * bpp);
     SDL_SetTextureBlendMode(t, ii->tf == 3 ? SDL_BLENDMODE_NONE : SDL_BLENDMODE_BLEND);
@@ -290,7 +300,10 @@ void setLetterbox(bool on) {
 }
 // screen pixel -> frame coordinates
 void screenToGame(float px, float py, float& x, float& y) { x = (px - VX) * AW / VW; y = py * AH / SH; }
-void touchToGame(float nx, float ny, float& x, float& y) { screenToGame(nx * SW, ny * SH, x, y); }
+// SDL's renderer already turns finger positions into 0..1 inside the current viewport (the 4:3 picture in
+// letterbox mode, touches on the black borders are clamped to its edge), so they only need scaling. Mapping
+// them through the borders a second time pushed every touch away from the centre (issue #4).
+void touchToGame(float nx, float ny, float& x, float& y) { x = std::min(nx * AW, AW - 0.5f); y = std::min(ny * AH, AH - 0.5f); }
 void viewSize(int& w, int& h) { w = VW; h = SH; }
 
 static SDL_Texture* rt[2] = {nullptr, nullptr};
@@ -373,6 +386,26 @@ void image(int h, float x, float y, float sx, float sy, float angle, int opacity
     } else SDL_RenderCopyF(ren, t, &s, &d);
 }
 
+// quick backdrops with a motif: the image repeats over the whole rectangle (only the tiles on screen are drawn)
+void imageTiled(int h, float x, float y, float w, float hh) {
+    const ImgInfo* ii = info(h); if (!ii || ii->w <= 0 || ii->h <= 0) return;
+    SDL_Texture* t = tex(h); if (!t) return;
+    SDL_SetTextureAlphaMod(t, 255); SDL_SetTextureColorMod(t, 255, 255, 255);
+    SDL_SetTextureBlendMode(t, ii->tf == 3 ? SDL_BLENDMODE_NONE : SDL_BLENDMODE_BLEND);
+    float x0 = std::max(x, 0.f), y0 = std::max(y, 0.f), x1 = std::min(x + w, (float)AW), y1 = std::min(y + hh, (float)AH);
+    if (x0 >= x1 || y0 >= y1) return;
+    int i0 = (int)((x0 - x) / ii->w), j0 = (int)((y0 - y) / ii->h);
+    for (int j = j0; y + j * ii->h < y1; j++)
+        for (int i = i0; x + i * ii->w < x1; i++) {
+            float tx = x + i * ii->w, ty = y + j * ii->h;
+            float cw = std::min((float)ii->w, x + w - tx), ch = std::min((float)ii->h, y + hh - ty);
+            // the texture may be stored smaller than the image (resized for the Vita screen): crop in texture pixels,
+            // or SDL clips the source rect and shrinks the tile, leaving a gap at every seam
+            SDL_Rect s = {0, 0, std::max(1, (int)lroundf(cw * ii->tw / ii->w)), std::max(1, (int)lroundf(ch * ii->th / ii->h))};
+            SDL_FRect d = {tx, ty, cw, ch};
+            SDL_RenderCopyF(ren, t, &s, &d);
+        }
+}
 void rect(int x, int y, int w, int h, uint32_t rgb, int opacity) {
     SDL_SetRenderDrawBlendMode(ren, opacity < 255 ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(ren, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, (Uint8)opacity);
@@ -1108,6 +1141,7 @@ static void controlButtons(Run* rh) {
                 int d = dy < 0 ? 0 : dy > 0 ? 1 : dx < 0 ? 2 : 3;
                 int to = route[num][d];
                 if (to) for (size_t i = 0; i < cams.size(); i++) if (atoi(cams[i]->def->name.c_str() + 4) == to) nxt = (int)i;
+                if (nxt < 0) nxt = nearestCam(rh, cams, cur, dx, dy);   // no corridor that way: nearest button on that side
             } else nxt = nearestCam(rh, cams, cur, dx, dy);
             if (nxt >= 0) tapObj(rh, cams[nxt]);
         }
@@ -1158,7 +1192,12 @@ static struct { bool open = false, waiting = false, waitRelease = false; int sel
 static const int BM_ROWS = plat::A_COUNT + 1;   // row 0 = preset
 static const int BM_Y0 = 100, BM_RH = 38;
 static const int OPT_FRAME = 26;
-#define PORT_VERSION "1.0.3"
+#define PORT_VERSION "1.0.4"
+#ifdef __vita__
+// vita-elf-create needs ~3 KB after the code segment for its own data; when the code happens to end just short of a
+// page boundary that space is missing ("segment 1 overlaps"). This keeps the end of the code segment off that edge.
+__attribute__((used)) static const char kSegPad[4096] = {1};
+#endif
 static bool optItemHit(float x, float y) { return x >= 544 && x < 944 && y >= 520 && y < 650; }
 static bool anyPadHeld(const plat::PadState& p) {
     return p.up || p.down || p.left || p.right || p.cross || p.circle || p.square || p.triangle || p.l1 || p.r1 || p.start || p.select;
@@ -1506,7 +1545,8 @@ void Run::draw() {
         float oy = (ld.options & 2) ? winY * ld.yCoef : (float)winY;
         for (auto& b : backdrops) {
             if (b.layer != (int)L) continue;
-            if (b.img >= 0) gfx::image(b.img, b.x - ox + (gfx::info(b.img) ? gfx::info(b.img)->hx : 0), b.y - oy + (gfx::info(b.img) ? gfx::info(b.img)->hy : 0), 1, 1, 0, 255, 0xFFFFFF, false);
+            if (b.tile) gfx::imageTiled(b.img, b.x - ox, b.y - oy, b.w, b.h);
+            else if (b.img >= 0) gfx::image(b.img, b.x - ox + (gfx::info(b.img) ? gfx::info(b.img)->hx : 0), b.y - oy + (gfx::info(b.img) ? gfx::info(b.img)->hy : 0), 1, 1, 0, 255, 0xFFFFFF, false);
             else gfx::rect(b.x - (int)ox, b.y - (int)oy, b.w, b.h, b.color, 255);
         }
         for (Obj* o : sorted) {

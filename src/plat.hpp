@@ -16,6 +16,7 @@ void rect(int x, int y, int w, int h, uint32_t rgb, int opacity);
 void text(int font, const std::string& s, int x, int y, int w, int h, uint32_t rgb, int flags, int opacity);
 void measure(int font, const std::string& s, int& w, int& h);
 void setFonts(const std::map<int, struct FontDef>* fonts);
+void imageTiled(int handle, float x, float y, float w, float h);   // repeat an image over a rectangle
 bool alphaAt(int handle, int px, int py);   // pixel opacity test (local image coords)
 void screenshot(const char* path);
 void setPerspective(bool on, float amount);

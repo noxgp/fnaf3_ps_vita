@@ -143,7 +143,12 @@ struct ExtIni : ExtBase {
 };
 
 // ------------------------------------------------------------ Multiple Touch
+// x/y are kept in screen coordinates and turned into frame coordinates when read, with the scroll as it is
+// at that moment: the minigames move the view in the middle of the events, and a position converted at the
+// start of the loop was then 1024 px off for the rest of it (the joystick saw the finger 'leave' and let go)
 struct TouchSlot { bool active = false; int fid = -1; float x = 0, y = 0, sx = 0, sy = 0; };
+static float tfx(Run* rh, const TouchSlot& s) { return s.x + rh->winX; }
+static float tfy(Run* rh, const TouchSlot& s) { return s.y + rh->winY; }
 static TouchSlot gTouch[10];
 static int gLastNew = -1, gLastEnd = -1, gTouchCount = 0, gLastTouch = -1;
 static int gNewLoop = -1, gEndLoop = -1;
@@ -159,7 +164,7 @@ void touchUpdate(Run* rh) {
     auto& nt = plat::newTouches();
     auto& et = plat::endedTouches();
     // update positions
-    for (auto& t : ts) for (auto& s : gTouch) if (s.active && s.fid == t.id) { s.x = t.x + rh->winX; s.y = t.y + rh->winY; }
+    for (auto& t : ts) for (auto& s : gTouch) if (s.active && s.fid == t.id) { s.x = t.x; s.y = t.y; }
     if (!et.empty()) {
         int fid = et.front(); et.erase(et.begin());
         for (int i = 0; i < 10; i++) if (gTouch[i].active && gTouch[i].fid == fid) { gTouch[i].active = false; gLastEnd = i; gEndLoop = rh->loopCount; gTouchCount--; gTouchEvent = 2; if (getenv("FNAF_TOUCHLOG")) LOG("touch end slot %d loop %d\n", i, rh->loopCount); break; }
@@ -170,7 +175,7 @@ void touchUpdate(Run* rh) {
         for (auto& t : ts) if (t.id == fid) { still = true; x = t.x; y = t.y; }
         nt.erase(nt.begin());
         for (int i = 0; i < 10; i++) if (!gTouch[i].active) {
-            gTouch[i].active = true; gTouch[i].fid = fid; gTouch[i].x = gTouch[i].sx = x + rh->winX; gTouch[i].y = gTouch[i].sy = y + rh->winY;
+            gTouch[i].active = true; gTouch[i].fid = fid; gTouch[i].x = x; gTouch[i].y = y; gTouch[i].sx = x + rh->winX; gTouch[i].sy = y + rh->winY;
             gLastNew = i; gLastTouch = i; gNewLoop = rh->loopCount; gTouchCount++; gTouchEvent = 1;
             if (!still) et.push_back(fid);   // quick tap: end next loop
             if (getenv("FNAF_TOUCHLOG")) LOG("touch new slot %d fid %d at %.0f,%.0f loop %d\n", i, fid, x, y, rh->loopCount);
@@ -190,13 +195,13 @@ struct ExtMT : ExtBase {
     }
     bool under(Run* rh, Obj* o, int slot) {
         if (slot < 0 || slot >= 10 || !gTouch[slot].active) return false;
-        return rh->pointIn(o, (int)gTouch[slot].x, (int)gTouch[slot].y);
+        return rh->pointIn(o, (int)tfx(rh, gTouch[slot]), (int)tfy(rh, gTouch[slot]));
     }
     bool selectUnder(Run* rh, short oi, int slot) {
         if (slot < 0 || slot >= 10 || !gTouch[slot].active) return false;
         // when several instances overlap under the finger (the camera-map hitboxes do), keep only the one whose
         // centre is closest; otherwise a finger wobbling into the neighbour's hitbox cancels the camera switch
-        int tx = (int)gTouch[slot].x, ty = (int)gTouch[slot].y;
+        int tx = (int)tfx(rh, gTouch[slot]), ty = (int)tfy(rh, gTouch[slot]);
         // (instances sharing the same centre all stay: the title menu stacks one touch zone per layer)
         auto dist = [&](Obj* o, long& d) {
             int x1, y1, x2, y2; rh->bbox(o, x1, y1, x2, y2);
@@ -228,12 +233,12 @@ struct ExtMT : ExtBase {
                 int id = rh->nextParam().getInt();
                 if (id < 0 || id >= 10) return Value(-1);
                 TouchSlot& s = gTouch[id];
-                if (num == 2) return Value((int)lroundf(s.x));
-                if (num == 3) return Value((int)lroundf(s.y));
+                if (num == 2) return Value((int)lroundf(tfx(rh, s)));
+                if (num == 3) return Value((int)lroundf(tfy(rh, s)));
                 if (num == 6) return Value((int)lroundf(s.sx));
                 if (num == 7) return Value((int)lroundf(s.sy));
-                if (num == 8) return Value((int)lroundf(s.x - s.sx));
-                return Value((int)lroundf(s.y - s.sy));
+                if (num == 8) return Value((int)lroundf(tfx(rh, s) - s.sx));
+                return Value((int)lroundf(tfy(rh, s) - s.sy));
             }
             case 4: return Value(gLastNew);
             case 5: return Value(gLastEnd);

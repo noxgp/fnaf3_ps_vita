@@ -366,13 +366,15 @@ void Run::startFrame(int index) {
         if (!d || d->type >= 2) continue;
         Bkd b; b.x = lo.x; b.y = lo.y; b.layer = lo.layer; b.obstacle = d->obstacle; b.type = d->type; b.oi = d->handle;
         b.img = -1; b.color = d->c1; b.w = d->bcx; b.h = d->bcy;
-        if (d->type == 1 || (d->type == 0 && d->fill == 3)) {
+        if (d->type == 1) {
             b.img = d->bimg;
             const ImgInfo* ii = gfx::info(b.img);
             if (ii) { b.w = ii->w; b.h = ii->h; }
+        } else if (d->type == 0 && d->fill == 3) {   // quick backdrop filled with a repeated image (keeps its own size)
+            b.img = d->bimg; b.tile = true;
         }
         if (d->type == 0 && d->fill == 0 && b.img < 0) continue;
-        if (getenv("FNAF_BKDLOG")) LOG("bkd %s type=%d obst=%d pos=%d,%d size=%dx%d L%d img=%d\n", d->name.c_str(), d->type, d->obstacle, b.x, b.y, b.w, b.h, b.layer, b.img);
+        if (getenv("FNAF_BKDLOG")) LOG("bkd %s type=%d fill=%d obst=%d pos=%d,%d size=%dx%d quick=%dx%d L%d img=%d ink=%x/%x\n", d->name.c_str(), d->type, d->fill, d->obstacle, b.x, b.y, b.w, b.h, d->bcx, d->bcy, b.layer, b.img, d->ink, d->inkParam);
         backdrops.push_back(b);
     }
     nextFrame = -1;
@@ -884,15 +886,17 @@ void Run::updateAnim(Obj* o, bool advance) {
 void Run::animate(Obj* o) { updateAnim(o, true); }
 
 // ------------------------------------------------------------ path movement (port of CMovePath)
-void Run::pathGo(Obj* o, int i) {
+// back = walk the step in reverse ("reverse at end": the path is run forward, then backward)
+void Run::pathGo(Obj* o, int i, bool back) {
     MoveDef* m = o->mv;
-    if (i >= (int)m->steps.size()) { pathStop(o); return; }
+    if (i < 0 || i >= (int)m->steps.size()) { pathStop(o); return; }
     PathStep& st = m->steps[i];
-    o->pathStep = i;
+    o->pathStep = i; o->mtBack = back;
     o->mtPause = st.pause;
-    o->mtCos = st.cosinus; o->mtSin = st.sinus;
-    o->mtXO = o->x; o->mtYO = o->y; o->mtXD = o->x + st.dx; o->mtYD = o->y + st.dy;
-    o->rcDir = st.dir;
+    int sg = back ? -1 : 1;
+    o->mtCos = sg * st.cosinus; o->mtSin = sg * st.sinus;
+    o->mtXO = o->x; o->mtYO = o->y; o->mtXD = o->x + sg * st.dx; o->mtYD = o->y + sg * st.dy;
+    o->rcDir = back ? (st.dir + 16) & 31 : st.dir;
     o->mtLen = st.length;
     int sp = st.speed;
     if (o->mtPause) { o->mtPause *= 20; sp |= 32768; o->mtStopSpeed = sp; }
@@ -946,9 +950,19 @@ void Run::moveObjects() {
             continue;
         }
         o->x = o->mtXD; o->y = o->mtYD;
-        int next = o->pathStep + 1;
         MoveDef* m = o->mv;
-        if (next < (int)m->steps.size()) { pathGo(o, next); fireObjectTrigger((-20 << 16) | (o->type & 0xFFFF), o, 0); continue; }
+        int n = (int)m->steps.size();
+        if (o->mtBack) {   // walking the path backwards
+            if (o->pathStep > 0) { pathGo(o, o->pathStep - 1, true); fireObjectTrigger((-20 << 16) | (o->type & 0xFFFF), o, 0); continue; }
+            if (m->mtLoop) { pathGo(o, 0); fireObjectTrigger((-20 << 16) | (o->type & 0xFFFF), o, 0); continue; }
+            o->mtBack = false;
+            o->mtSpeed = 0; o->mtStopSpeed = 0; o->pathStep = n; o->mvStopped = true;
+            fireObjectTrigger((-21 << 16) | (o->type & 0xFFFF), o, 0);
+            continue;
+        }
+        int next = o->pathStep + 1;
+        if (next < n) { pathGo(o, next); fireObjectTrigger((-20 << 16) | (o->type & 0xFFFF), o, 0); continue; }
+        if (m->mtReverse) { pathGo(o, n - 1, true); fireObjectTrigger((-20 << 16) | (o->type & 0xFFFF), o, 0); continue; }
         if (m->mtRepos) { o->x = o->mtXS; o->y = o->mtYS; }
         if (m->mtLoop) { pathGo(o, 0); fireObjectTrigger((-20 << 16) | (o->type & 0xFFFF), o, 0); continue; }
         o->mtSpeed = 0; o->mtStopSpeed = 0; o->pathStep = next; o->mvStopped = true;
