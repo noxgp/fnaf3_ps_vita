@@ -1192,7 +1192,7 @@ static struct { bool open = false, waiting = false, waitRelease = false; int sel
 static const int BM_ROWS = plat::A_COUNT + 1;   // row 0 = preset
 static const int BM_Y0 = 100, BM_RH = 38;
 static const int OPT_FRAME = 26;
-#define PORT_VERSION "1.0.4"
+#define PORT_VERSION "1.0.5"
 #ifdef __vita__
 // vita-elf-create needs ~3 KB after the code segment for its own data; when the code happens to end just short of a
 // page boundary that space is missing ("segment 1 overlaps"). This keeps the end of the code segment off that edge.
