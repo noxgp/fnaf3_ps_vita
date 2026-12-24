@@ -64,6 +64,7 @@ static int AW = 1024, AH = 768, SW = 960, SH = 544;
 static float scx = 1, scy = 1;
 static FILE* pak = nullptr;
 static std::vector<ImgInfo> infos;
+static bool pakBroken = true;   // images.pak is missing or incomplete
 struct Tex { SDL_Texture* t = nullptr; size_t bytes = 0; std::list<int>::iterator it; };
 static std::unordered_map<int, Tex> texs;
 static std::list<int> lru;
@@ -107,7 +108,12 @@ bool init(int appW, int appH, int screenW, int screenH) {
         uint16_t u[5]; memcpy(u, e + 8, 10); int16_t s[4]; memcpy(s, e + 18, 8);
         ii.tf = u[0]; ii.tw = u[1]; ii.th = u[2]; ii.w = u[3]; ii.h = u[4]; ii.hx = s[0]; ii.hy = s[1]; ii.ax = s[2]; ii.ay = s[3];
     }
-    LOG("pak images %u\n", n);
+    // a copy that stopped early (USB/FTP) leaves a pak whose table points past the end of the file
+    size_t need = 8 + (size_t)n * 28; for (auto& ii : infos) if (ii.sz) need = std::max(need, (size_t)ii.off + ii.sz);
+    fseek(pak, 0, SEEK_END); size_t have = (size_t)ftell(pak);
+    uint32_t h = 2166136261u; for (uint8_t b : tab) h = (h ^ b) * 16777619u;
+    LOG("pak images %u, size %u of %u, table %08x\n", n, (unsigned)have, (unsigned)need, h);
+    pakBroken = memcmp(hdr, "F3PK", 4) != 0 || have < need;
     return true;
 }
 void shutdown() { if (pak) fclose(pak); }
@@ -1192,7 +1198,7 @@ static struct { bool open = false, waiting = false, waitRelease = false; int sel
 static const int BM_ROWS = plat::A_COUNT + 1;   // row 0 = preset
 static const int BM_Y0 = 100, BM_RH = 38;
 static const int OPT_FRAME = 26;
-#define PORT_VERSION "1.0.5"
+#define PORT_VERSION "1.0.6"
 #ifdef __vita__
 // vita-elf-create needs ~3 KB after the code segment for its own data; when the code happens to end just short of a
 // page boundary that space is missing ("segment 1 overlaps"). This keeps the end of the code segment off that edge.
@@ -1647,16 +1653,23 @@ int main(int argc, char** argv) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) < 0) { LOG("SDL init: %s\n", SDL_GetError()); return 1; }
     for (int i = 0; i < SDL_NumJoysticks(); i++) if (SDL_IsGameController(i)) { plat::pad = SDL_GameControllerOpen(i); break; }
     App* app = new App();
-    if (!app->load(data_path("game.ccn"))) {
-        LOG("load failed\n");
-        gfx::init(1024, 768, 960, 544);
+    LOG("port %s, data %s, save %s\n", PORT_VERSION, DATA_DIR, SAVE_DIR);
+    bool ccnOk = app->load(data_path("game.ccn"));
+    if (ccnOk) {
+        uint32_t h = 2166136261u; for (uint8_t b : app->file) h = (h ^ b) * 16777619u;
+        LOG("game.ccn %u bytes, hash %08x\n", (unsigned)app->file.size(), h);
+        if (!gfx::init(app->w, app->h, 960, 544)) return 1;
+    }
+    if (!ccnOk || gfx::pakBroken) {
+        LOG("load failed (game.ccn %s, images.pak %s)\n", ccnOk ? "ok" : "bad", ccnOk ? "bad" : "not checked");
+        if (!ccnOk) gfx::init(1024, 768, 960, 544);
         for (int i = 0; i < 60 * 60 && !plat::quitRequested(); i++) {
             plat::pollInput();
             if (plat::pad_.start) break;
             gfx::begin(0);
             gfx::rect(0, 0, 1024, 768, 0, 255);
             namespace G = gfx;
-            G::text(-1, "Game data not found.", 0, 300, 1024, 60, 0xFFFFFF, 1, 255);
+            G::text(-1, ccnOk ? "images.pak is missing or incomplete." : "Game data not found.", 0, 300, 1024, 60, 0xFFFFFF, 1, 255);
             G::text(-1, "Copy the game folder to ux0:data/fnaf3/game/", 0, 370, 1024, 60, 0xCCCCCC, 1, 255);
             G::text(-1, "(see README). Press START to exit.", 0, 420, 1024, 60, 0x999999, 1, 255);
             G::end();
@@ -1669,7 +1682,6 @@ int main(int argc, char** argv) {
     }
     gApp = app;
     plat::loadBindings();
-    if (!gfx::init(app->w, app->h, 960, 544)) return 1;
     plat::AW = app->w; plat::AH = app->h;
     gfx::setFonts(&app->fonts);
     bool headless = getenv("FNAF_HEADLESS") != nullptr;
@@ -1713,7 +1725,15 @@ int main(int argc, char** argv) {
         if (bindMenu(rh)) plat::blockInput(); else { menuNav(rh); controlButtons(rh); }
         rh->timerDelta = dt; rh->timer += dt;
         if (headless && !getenv("FNAF_AUDIO")) snd::advance((int)dt);
+        static bool st = getenv("FNAF_STEPSTAT") != nullptr;   // dev: logic time per frame
+        Uint64 st0 = st ? SDL_GetPerformanceCounter() : 0;
         rh->step();
+        if (st) {
+            static double sum = 0, mx = 0; static int n = 0;
+            double ms = (SDL_GetPerformanceCounter() - st0) * 1000.0 / SDL_GetPerformanceFrequency();
+            sum += ms; mx = std::max(mx, ms);
+            if (++n == 60) { LOG("stepstat t=%d avg %.3f max %.3f objs %d win %d\n", (int)simTime, sum / 60, mx, (int)rh->objects.size(), rh->winX); sum = mx = 0; n = 0; }
+        }
         panelCursorAfterStep(rh);
         if (rh->nextFrame >= 0 && !rh->quit) {
             int nf = rh->nextFrame;

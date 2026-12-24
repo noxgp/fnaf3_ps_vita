@@ -187,7 +187,7 @@ bool Run::evalCond(Evt& c, bool first) {
             int an = c.p[0].hasExp ? evalInt(c.p[0]) : c.p[0].s1;
             if (first && curTrigger == 4) {
                 if (an != trigParam0 || !trigObj) return false;
-                std::vector<OIL*> ls; collectOils(oi, ls);
+                const auto& ls = oilsOf(oi);
                 if (std::find(ls.begin(), ls.end(), trigObj->oil) == ls.end()) return false;
                 setSelection(oi, {trigObj});
                 return true;
@@ -200,10 +200,10 @@ bool Run::evalCond(Evt& c, bool first) {
         }
         case -4: { // overlapping
             short oi2 = c.p[0].oi;
-            std::vector<OIL*> ls2; collectOils(oi2, ls2);
+            const auto& ls2 = oilsOf(oi2);
             std::vector<Obj*> others;
             for (OIL* l : ls2) { auto& s = selected(l); others.insert(others.end(), s.begin(), s.end()); }
-            std::vector<OIL*> ls; collectOils(oi, ls);
+            const auto& ls = oilsOf(oi);
             int before = 0, after = 0;
             std::vector<Obj*> hitOthers;
             for (OIL* l : ls) {
@@ -283,12 +283,12 @@ bool Run::evalCond(Evt& c, bool first) {
             return R(compareInts(n, evalInt(c.p[0]), c.p[0].exp.cmp));
         }
         case -33: {
-            std::vector<OIL*> ls; collectOils(oi, ls);
+            const auto& ls = oilsOf(oi);
             int n = 0; for (OIL* l : ls) for (Obj* o : l->objs) if (!o->dead) n++;
             return R(n == 0);
         }
         case -34: {  // pick one at random
-            std::vector<OIL*> ls; collectOils(oi, ls);
+            const auto& ls = oilsOf(oi);
             std::vector<Obj*> all;
             for (OIL* l : ls) { auto& s = selected(l); all.insert(all.end(), s.begin(), s.end()); }
             if (all.empty()) return false;
@@ -302,7 +302,7 @@ bool Run::evalCond(Evt& c, bool first) {
             auto it = forEachCur.find(id);
             if (it == forEachCur.end() || !it->second) return false;
             Obj* o = it->second;
-            std::vector<OIL*> ls; collectOils(oi, ls);
+            const auto& ls = oilsOf(oi);
             if (std::find(ls.begin(), ls.end(), o->oil) == ls.end()) return false;
             setSelection(oi, {o});
             return curLoopId == -1000 - id;
@@ -316,7 +316,7 @@ bool Run::evalCond(Evt& c, bool first) {
         int num = -hi - 81;
         if (first && curTrigger == 6) {
             if (!trigObj || trigParam0 != code) return false;
-            std::vector<OIL*> ls; collectOils(oi, ls);
+            const auto& ls = oilsOf(oi);
             if (std::find(ls.begin(), ls.end(), trigObj->oil) == ls.end()) return false;
             setSelection(oi, {trigObj});
             bool r = extCondition(this, trigObj, num, c);
@@ -486,7 +486,7 @@ void Run::execAction(Evt& a) {
         case 58: { int mn = 0; for (Obj* x : objects) mn = std::min(mn, x->z); o->z = mn - 1; return; }
         case 59: case 60: {
             Obj* other = nullptr;
-            std::vector<OIL*> ls; collectOils(a.p[0].oi, ls);
+            const auto& ls = oilsOf(a.p[0].oi);
             for (OIL* l : ls) { auto& s = selected(l); if (!s.empty()) { other = s[0]; break; } }
             if (!other || other == o) return;
             if (hi == 59) { if (o->z > other->z) { for (Obj* x : objects) if (x->z >= other->z && x != o) x->z++; o->z = other->z - 1; } }
@@ -553,7 +553,7 @@ void Run::callActions(int gi) {
                 if (k == 0) { actObj = nullptr; actOil = nullptr; actionLoopIdx = 0; execAction(a); }
                 continue;
             }
-            std::vector<OIL*> ls; collectOils(a.oi, ls);
+            const auto& ls = oilsOf(a.oi);
             std::vector<Obj*> list;
             for (OIL* l : ls) { auto& s = selected(l); list.insert(list.end(), s.begin(), s.end()); }
             if (k < (int)list.size()) {
@@ -580,7 +580,7 @@ void Run::callActions(int gi) {
         std::map<OIL*, std::vector<Obj*>> m;
         for (size_t i = 0; i + 1 < cp->ois.size(); i += 2) {
             short oi = cp->ois[i];
-            std::vector<OIL*> ls; collectOils(oi, ls);
+            const auto& ls = oilsOf(oi);
             for (OIL* l : ls) m[l] = selected(l);
         }
         // also inherit outer saved selections
@@ -666,7 +666,7 @@ void Run::fireObjectTrigger(int code, Obj* o, int param0) {
             std::vector<int> mine;
             for (int gi : it->second) {
                 Evt& c = fr->groups[gi].c[0];
-                std::vector<OIL*> ls; collectOils(c.oi, ls);
+                const auto& ls = oilsOf(c.oi);
                 if (std::find(ls.begin(), ls.end(), o->oil) != ls.end()) mine.push_back(gi);
             }
             if (!mine.empty()) runTrigger(mine);

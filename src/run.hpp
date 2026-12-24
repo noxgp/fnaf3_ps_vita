@@ -111,6 +111,8 @@ struct Run {
     std::vector<Obj*> objects;  // all live objects (creation order)
     std::map<short, OIL*> oils;
     std::vector<OIL*> oilList;
+    struct OilRef { bool ready = false; std::vector<OIL*> v; };
+    std::vector<OilRef> oilByOi, oilByQual;
     int nextNumber = 1;
     // group handling
     struct GroupInfo { int start = -1, end = -1, parent = -1; bool active = true; };
@@ -167,7 +169,8 @@ struct Run {
     void draw();
     // objects
     OIL* getOil(short oi);
-    void collectOils(short oi, std::vector<OIL*>& out);
+    const std::vector<OIL*>& oilsOf(short oi);
+    void resetOils();
     Obj* createObject(short oi, int x, int y, int layer, short hfii);
     void destroyObject(Obj* o);
     void flushDestroyed();
@@ -238,7 +241,7 @@ Value vSubPub(const Value& a, const Value& b);
 extern Run* gRun;
 
 template<class F> bool Run::filter(short oi, bool neg, F pred) {
-    std::vector<OIL*> ls; collectOils(oi, ls);
+    const auto& ls = oilsOf(oi);
     int total = 0;
     for (OIL* l : ls) {
         auto& s = selected(l);

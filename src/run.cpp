@@ -68,7 +68,7 @@ bool Run::init(App* a) {
     gvals = app->globalValuesInit;
     gstrs = app->globalStringsInit;
     gRun = this;
-    rndSeed = (uint32_t)now_ms();
+    rndSeed = getenv("FNAF_SEED") ? (uint32_t)atoi(getenv("FNAF_SEED")) : (uint32_t)now_ms();   // dev: fixed seed for comparisons
     return true;
 }
 
@@ -89,15 +89,33 @@ OIL* Run::getOil(short oi) {
     return l;
 }
 
-void Run::collectOils(short oi, std::vector<OIL*>& out) {
-    out.clear();
-    if (oi >= 0) { OIL* l = getOil(oi); if (l) out.push_back(l); return; }
+// object lists behind an object or qualifier number. The game asks for these thousands of times per frame and
+// scanning every definition for a qualifier took more than half of the logic time (issue #5), so the answer is
+// kept for the whole frame; it can't change, the definitions are fixed.
+const std::vector<OIL*>& Run::oilsOf(short oi) {
+    static const std::vector<OIL*> none;
     int q = oi & 0x7FFF;
+    auto& tab = oi >= 0 ? oilByOi : oilByQual;
+    if (q >= (int)tab.size()) return none;
+    OilRef& r = tab[q];
+    if (r.ready) return r.v;
+    r.ready = true;
+    if (oi >= 0) { OIL* l = getOil(oi); if (l) r.v.push_back(l); return r.v; }
     for (auto& kv : app->ois) {
         OIDef* d = kv.second;
         if (d->type < 2) continue;
-        for (int i = 0; i < 8; i++) if (d->quals[i] == q) { OIL* l = getOil(d->handle); if (l) out.push_back(l); break; }
+        for (int i = 0; i < 8; i++) if (d->quals[i] == q) { OIL* l = getOil(d->handle); if (l) r.v.push_back(l); break; }
     }
+    return r.v;
+}
+void Run::resetOils() {
+    oils.clear(); oilList.clear();
+    int no = 0, nq = 0;
+    for (auto& kv : app->ois) {
+        no = std::max(no, (int)kv.first + 1);
+        for (int i = 0; i < 8; i++) nq = std::max(nq, (int)kv.second->quals[i] + 1);
+    }
+    oilByOi.assign(no, OilRef()); oilByQual.assign(nq, OilRef());   // never resized while a frame runs: references stay valid
 }
 
 Obj* Run::createObject(short oi, int x, int y, int layer, short hfii) {
@@ -249,7 +267,7 @@ void Run::startFrame(int index) {
     for (Obj* o : objects) { if (o->ext) { o->ext->destroy(this); delete o->ext; } delete o; }
     objects.clear(); destroyQueue.clear();
     for (OIL* l : oilList) delete l;
-    oils.clear(); oilList.clear();
+    resetOils();
     timer = 0; loopCount = 0; evtCount = 0; zCounter = 0; winX = 0; winY = 0;
     timerEvents.clear(); forEachLists.clear(); forEachCur.clear();
     loopIndex.clear(); loopStopped.clear();
@@ -484,21 +502,21 @@ std::vector<Obj*>& Run::selected(OIL* l) {
     return l->sel;
 }
 void Run::selectAllOf(short oi) {
-    std::vector<OIL*> ls; collectOils(oi, ls);
+    const auto& ls = oilsOf(oi);
     for (OIL* l : ls) { l->selStamp = -1; selected(l); }
 }
 int Run::selCount(short oi) {
-    std::vector<OIL*> ls; collectOils(oi, ls);
+    const auto& ls = oilsOf(oi);
     int n = 0; for (OIL* l : ls) n += (int)selected(l).size();
     return n;
 }
 Obj* Run::firstSelected(short oi) {
-    std::vector<OIL*> ls; collectOils(oi, ls);
+    const auto& ls = oilsOf(oi);
     for (OIL* l : ls) { auto& s = selected(l); if (!s.empty()) return s[0]; }
     return nullptr;
 }
 void Run::setSelection(short oi, const std::vector<Obj*>& v) {
-    std::vector<OIL*> ls; collectOils(oi, ls);
+    const auto& ls = oilsOf(oi);
     for (OIL* l : ls) {
         l->selStamp = evtCount; l->sel.clear();
         for (Obj* o : v) if (o->oil == l) l->sel.push_back(o);
@@ -506,9 +524,9 @@ void Run::setSelection(short oi, const std::vector<Obj*>& v) {
 }
 Obj* Run::exprObject(short oi) {
     if (actionOn) {
-        if (actObj && (actObj->oi == oi || (oi < 0 && actOil && [&]{ std::vector<OIL*> ls; collectOils(oi, ls); return std::find(ls.begin(), ls.end(), actOil) != ls.end(); }())))
+        if (actObj && (actObj->oi == oi || (oi < 0 && actOil && [&]{ const auto& ls = oilsOf(oi); return std::find(ls.begin(), ls.end(), actOil) != ls.end(); }())))
             return actObj;
-        std::vector<OIL*> ls; collectOils(oi, ls);
+        const auto& ls = oilsOf(oi);
         std::vector<Obj*> all;
         for (OIL* l : ls) { auto& s = selected(l); all.insert(all.end(), s.begin(), s.end()); }
         if (all.empty()) {
@@ -517,7 +535,7 @@ Obj* Run::exprObject(short oi) {
         }
         return all[actionLoopIdx % all.size()];
     }
-    std::vector<OIL*> ls; collectOils(oi, ls);
+    const auto& ls = oilsOf(oi);
     for (OIL* l : ls) {
         if (l->selStamp == evtCount) { if (!l->sel.empty()) return l->sel[0]; }
     }

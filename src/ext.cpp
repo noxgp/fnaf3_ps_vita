@@ -446,7 +446,7 @@ struct ExtPerspective : ExtBase {
             case 24: slots.clear(); break;
             case 26: {   // apply slot transform to object (repeats for each selected instance)
                 if (e.p.size() < 3) break;
-                std::vector<OIL*> ls; rh->collectOils(e.p[1].oi, ls);
+                const auto& ls = rh->oilsOf(e.p[1].oi);
                 std::vector<Obj*> list;
                 for (OIL* l : ls) { auto& sl = rh->selected(l); list.insert(list.end(), sl.begin(), sl.end()); }
                 int saved = rh->actionLoopIdx;
