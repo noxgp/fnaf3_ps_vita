@@ -78,6 +78,8 @@ You need a Vita with HENkaku/Ensō and VitaShell. You also need a PC with Python
 
 If the game says *"Game data not found"*, check the folder path from step 3.
 
+If it says *"images.pak is missing or incomplete"*, copy the `game` folder again. When reporting a bug, please attach `ux0:data/fnaf3/log.txt`.
+
 **Optional: a single VPK.** If you'd rather install one file instead of copying a folder, run:
 ```
 python tools/build_data.py fnaf3.apk --vpk FNaF3_Vita.vpk
